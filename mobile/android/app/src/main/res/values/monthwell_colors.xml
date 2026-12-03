@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="monthwell_surface">#F3F5EF</color>
+    <color name="colorPrimary">#224632</color>
+    <color name="colorPrimaryDark">#17261E</color>
+    <color name="colorAccent">#5F7B1A</color>
+</resources>
