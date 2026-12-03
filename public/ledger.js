@@ -49,7 +49,7 @@ function sheetRows(record, revision) {
     [amount(totals.income), amount(totals.expenses), amount(totals.savings), amount(totals.balance), amount(plan.investment)],
     ['Suggested rule', plan.percentages.join(' / '), plan.title],
     [],
-    ['Date', 'Description', 'Type', 'Category', 'Amount', 'Entry ID', 'Received as', 'Tax basis (BDT)'],
+    ['Date', 'Description', 'Type', 'Category', 'Amount', 'Entry ID', 'Source', 'Tax basis (BDT)'],
     ...record.entries.map(e => [e.date, e.name, e.type, e.category, amount(e.amount), e.id,
       e.receivedAs ?? '', e.taxBasisBdt === undefined ? '' : e.taxBasisBdt / 100]),
   ];

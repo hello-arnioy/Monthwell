@@ -1,4 +1,4 @@
-import { categories, receiptMethods, currencies, monthPattern, defaultPriorities, decimalPlaces, minorUnits, validateMonth, summarize, recommend } from '/budget.js';
+import { categories, transactionSources, currencies, monthPattern, defaultPriorities, decimalPlaces, minorUnits, validateMonth, summarize, recommend } from '/budget.js';
 import { googleClientId } from '/config.js';
 import { authorizeGoogle, createGoogleDrive, loadGoogleProvider } from '/google.js';
 import { loadReport, saveReport } from '/ledger.js';
@@ -89,20 +89,19 @@ function blank(key = month) {
 
 function demoRecord() {
   const sample = [
-    [25, 'Monthly salary', 'Income', 'Salary', 85000],
-    [22, 'Investment contribution', 'Savings', 'Investment', 10000],
-    [19, 'Weekend dining', 'Wants', 'Dining out', 6500],
-    [17, 'Grocery run', 'Needs', 'Groceries', 8500],
-    [14, 'Emergency savings', 'Savings', 'Emergency fund', 5000],
-    [11, 'Shopping and subscriptions', 'Wants', 'Shopping', 10000],
-    [9, 'Bills and commute', 'Needs', 'Utilities', 9000],
-    [3, 'Rent', 'Needs', 'Housing', 24000],
+    [25, 'Monthly salary', 'Income', 'Salary', 85000, 'bank'],
+    [22, 'Investment contribution', 'Savings', 'Investment', 10000, 'bank'],
+    [19, 'Weekend dining', 'Wants', 'Dining out', 6500, 'cash'],
+    [17, 'Grocery run', 'Needs', 'Groceries', 8500, 'cash'],
+    [14, 'Emergency savings', 'Savings', 'Emergency fund', 5000, 'bank'],
+    [11, 'Shopping and subscriptions', 'Wants', 'Shopping', 10000, 'bank'],
+    [9, 'Bills and commute', 'Needs', 'Utilities', 9000, 'bank'],
+    [3, 'Rent', 'Needs', 'Housing', 24000, 'cash'],
   ];
   return {
     month, currency: 'BDT', priorities: { essentials: 4150000, emergency: 'ready', debt: 'no' },
-    entries: sample.map(([day, name, type, category, value]) => ({
-      id: 'sample-' + day, date: month + '-' + String(day).padStart(2, '0'), name, type, category, amount: value * 100,
-      ...(type === 'Income' ? { receivedAs: 'bank' } : {}),
+    entries: sample.map(([day, name, type, category, value, receivedAs]) => ({
+      id: 'sample-' + day, date: month + '-' + String(day).padStart(2, '0'), name, type, category, amount: value * 100, receivedAs,
     })),
   };
 }
@@ -135,12 +134,11 @@ function saveLocal(record) {
   render();
 }
 
-function legendItem(label, value, color, variance, over = false) {
+function legendItem(label, value, color) {
   const row = node('div', null, 'legend-row');
   const dot = node('span', null, 'swatch');
   dot.style.setProperty('--swatch', color);
   row.append(dot, node('span', label), node('strong', value));
-  if (variance) row.append(node('small', variance, 'variance' + (over ? ' over' : '')));
   return row;
 }
 
@@ -180,8 +178,8 @@ const planLabels = ['Needs', 'Wants', 'Future goals'];
 function renderPlan(record, totals) {
   const fmt = value => money(value, record.currency);
   const plan = recommend(totals, record.priorities);
-  $('ruleName').textContent = plan.percentages.join(' / ');
-  $('ruleTag').textContent = plan.title;
+  $('ruleName').textContent = plan.title;
+  $('ruleReason').textContent = totals.income ? plan.reason : 'Add take-home income to see this month’s targets.';
   $('ruleBar').replaceChildren(...plan.percentages.flatMap((pct, index) => {
     if (!pct) return [];
     const bar = node('span');
@@ -192,15 +190,26 @@ function renderPlan(record, totals) {
   const actuals = [totals.needs, totals.wants, totals.savings];
   $('ruleLabels').replaceChildren(...planLabels.map((label, index) => {
     const delta = plan.amounts[index] - actuals[index];
-    let variance = '';
+    const item = node('li', null, 'rule-target');
+    const dot = node('span', null, 'swatch');
+    dot.style.setProperty('--swatch', planColors[index]);
+    const heading = node('span', null, 'rule-target-label');
+    heading.append(dot, node('span', label));
+    item.append(heading, node('strong', plan.percentages[index] + '%', 'rule-share'));
     if (totals.income) {
-      if (index === 2) variance = delta > 0 ? fmt(delta) + ' to goal' : 'Goal met';
-      else variance = fmt(Math.abs(delta)) + (delta < 0 ? ' over' : ' left');
+      const progress = index === 2
+        ? delta > 0 ? fmt(delta) + ' to goal' : plan.amounts[index] ? 'Goal met' : 'No allocation'
+        : fmt(Math.abs(delta)) + (delta < 0 ? ' over' : ' left');
+      const amounts = node('div', null, 'rule-target-amounts');
+      amounts.append(node('span', fmt(plan.amounts[index]) + ' target'),
+        node('small', progress, 'variance' + (delta < 0 && index < 2 ? ' over' : '')));
+      item.append(amounts);
     }
-    return legendItem(label, totals.income ? fmt(plan.amounts[index]) : '—', planColors[index], variance, delta < 0 && index < 2);
+    return item;
   }));
-  $('investmentValue').textContent = 'Investing target ' + (totals.income ? fmt(plan.investment) : '—');
-  $('investmentPriority').textContent = totals.income ? plan.priority : 'Log take-home income to calculate your targets.';
+  $('investmentValue').textContent = totals.income ? fmt(plan.investment) : '—';
+  $('investmentPriority').textContent = totals.income ? plan.priority : '';
+  $('investmentPriority').hidden = !totals.income;
 }
 
 function renderEntries(record) {
@@ -227,7 +236,7 @@ function renderEntries(record) {
     detail.append(title);
     const tag = node('td');
     tag.append(node('span', entry.category, 'chip ' + tint));
-    if (entry.type === 'Income') tag.append(node('small', receiptMethods[entry.receivedAs] ?? 'Unclassified', 'receipt-tag'));
+    const source = node('td', transactionSources[entry.receivedAs] ?? 'Not recorded', 'entry-source');
     const amount = node('td', (entry.type === 'Income' ? '+' : '−') + money(entry.amount, record.currency), 'right' + (entry.type === 'Income' ? ' inflow' : ''));
     const action = node('td');
     if (state.started) {
@@ -238,7 +247,7 @@ function renderEntries(record) {
       edit.addEventListener('click', () => openEntry(entry));
       action.append(edit);
     }
-    tr.append(detail, node('td', dateLabel(entry.date), 'date'), tag, amount, action);
+    tr.append(detail, node('td', dateLabel(entry.date), 'date'), tag, source, amount, action);
     return tr;
   }));
 }
@@ -563,13 +572,13 @@ function renderTax() {
 $('refreshTax').addEventListener('click', () => { void syncDriveHistory(); });
 
 const entryForm = $('entryForm');
-function updateReceiptFields() {
+function updateSourceFields() {
   const { type, category, receivedAs, taxBasisBdt } = entryForm.elements;
   const income = type.value === 'Income';
+  const other = receivedAs.querySelector('[value="other"]');
+  other.hidden = other.disabled = !income;
+  if (!income && receivedAs.value === 'other') receivedAs.value = '';
   const bank = income && receivedAs.value === 'bank';
-  $('incomeReceipt').hidden = !income;
-  receivedAs.disabled = !income;
-  receivedAs.required = income;
   $('bankTaxFields').hidden = !bank;
   taxBasisBdt.disabled = !bank;
   const needsConversion = current().currency !== 'BDT';
@@ -590,7 +599,7 @@ function fillCategories(type, selected) {
     Wants: 'Use this for flexible, nonessential spending.',
     Savings: 'Log savings, extra debt payments, or investing contributions.',
   }[type];
-  updateReceiptFields();
+  updateSourceFields();
 }
 
 function openEntry(entry) {
@@ -625,8 +634,8 @@ function openEntry(entry) {
 }
 
 entryForm.elements.type.addEventListener('change', event => fillCategories(event.target.value));
-entryForm.elements.category.addEventListener('change', updateReceiptFields);
-entryForm.elements.receivedAs.addEventListener('change', updateReceiptFields);
+entryForm.elements.category.addEventListener('change', updateSourceFields);
+entryForm.elements.receivedAs.addEventListener('change', updateSourceFields);
 $('topAdd').addEventListener('click', () => openEntry());
 $('emptyAdd').addEventListener('click', () => openEntry());
 $('start').addEventListener('click', () => openEntry());
@@ -634,11 +643,16 @@ entryForm.addEventListener('submit', event => {
   event.preventDefault();
   const fields = new FormData(entryForm);
   const record = current();
+  const receivedAs = fields.get('receivedAs');
+  if (!Object.hasOwn(transactionSources, receivedAs)) {
+    $('entryError').textContent = 'Choose a transaction source.';
+    $('entryError').hidden = false;
+    return;
+  }
   const entry = { id: editing ?? crypto.randomUUID(), date: fields.get('date'), name: fields.get('name').trim(),
-    type: fields.get('type'), category: fields.get('category'), amount: minorUnits(fields.get('amount'), record.currency) };
-  if (entry.type === 'Income' && fields.get('receivedAs')) entry.receivedAs = fields.get('receivedAs');
+    type: fields.get('type'), category: fields.get('category'), amount: minorUnits(fields.get('amount'), record.currency), receivedAs };
   const taxInput = fields.get('taxBasisBdt')?.trim();
-  if (entry.receivedAs === 'bank' && taxInput) {
+  if (entry.type === 'Income' && receivedAs === 'bank' && taxInput) {
     entry.taxBasisBdt = minorUnits(taxInput, 'BDT');
     if (Number.isNaN(entry.taxBasisBdt)) {
       $('entryError').textContent = 'Enter a valid tax amount in BDT, or leave it blank.';
@@ -711,12 +725,20 @@ $('planDetails').addEventListener('click', () => {
     if (signatures.has(split)) continue;
     signatures.add(split);
     const row = node('div', null, 'comparison' + (index === 0 ? ' featured' : ''));
-    row.append(node('strong', plan.title + ' · ' + split + (index === 0 ? ' · Suggested' : '')));
-    if (totals.income) row.append(node('small', planLabels.map((label, i) => label + ' ' + money(plan.amounts[i], record.currency)).join('  ·  ')));
+    const heading = node('div', null, 'comparison-heading');
+    heading.append(node('strong', plan.title));
+    if (index === 0) heading.append(node('span', 'Suggested'));
+    const targets = node('ul', null, 'comparison-targets');
+    targets.replaceChildren(...planLabels.map((label, i) => {
+      const item = node('li');
+      item.append(node('span', label), node('strong', plan.percentages[i] + '%'));
+      if (totals.income) item.append(node('small', money(plan.amounts[i], record.currency)));
+      return item;
+    }));
+    row.append(heading, targets);
     ruleRows.push(row);
   }
   $('compareRows').replaceChildren(...ruleRows);
-  $('ruleReason').textContent = suggestions[0].reason;
   $('compareDialog').showModal();
 });
 
@@ -726,8 +748,8 @@ $('export').addEventListener('click', () => {
   const safeText = text => /^[\s]*[=+@-]/.test(text) ? "'" + text : text;
   const precision = decimalPlaces(record.currency);
   const rows = [
-    ['Date', 'Description', 'Type', 'Category', 'Amount', 'Currency', 'Received as', 'Tax basis (BDT)'],
-    ...record.entries.map(e => [e.date, safeText(e.name), e.type, e.category, (e.amount / 10 ** precision).toFixed(precision), record.currency, receiptMethods[e.receivedAs] ?? '',
+    ['Date', 'Description', 'Type', 'Category', 'Amount', 'Currency', 'Source', 'Tax basis (BDT)'],
+    ...record.entries.map(e => [e.date, safeText(e.name), e.type, e.category, (e.amount / 10 ** precision).toFixed(precision), record.currency, transactionSources[e.receivedAs] ?? '',
       e.taxBasisBdt === undefined ? '' : (e.taxBasisBdt / 100).toFixed(2)]),
   ].map(row => row.map(quote).join(','));
   const url = URL.createObjectURL(new Blob(['\uFEFF' + rows.join('\r\n')], { type: 'text/csv;charset=utf-8' }));

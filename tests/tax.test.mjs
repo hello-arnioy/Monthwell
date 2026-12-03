@@ -62,6 +62,7 @@ test('Counts only bank income already received and respects BDT overrides', () =
     income('gross', 80_000, { receivedAs: 'bank', taxBasisBdt: taka(100_000) }),
     income('ordinary', 50_000, { receivedAs: 'bank', category: 'Business', taxBasisBdt: taka(25_000) }),
     income('transfer', 50_000, { receivedAs: 'bank', category: 'Other income', taxBasisBdt: 0 }),
+    income('groceries', 4_000, { type: 'Needs', category: 'Groceries', receivedAs: 'bank' }),
     income('future', 50_000, { receivedAs: 'bank', date: month + '-09' }),
   ];
   const record = { month, currency: 'BDT', priorities: defaultPriorities, entries: receipts };
@@ -73,9 +74,12 @@ test('Counts only bank income already received and respects BDT overrides', () =
   assert.equal(foreign.salary, taka(100_000));
   assert.equal(foreign.noBdt, 1);
   assert(!validateMonth({ ...record, entries: [income('cash', 3, { receivedAs: 'cash', taxBasisBdt: 0 })] }, month));
+  assert(!validateMonth({
+    ...record, entries: [{ ...receipts.find(entry => entry.type === 'Needs'), taxBasisBdt: 0 }],
+  }, month));
 });
 
-test('Keeps older reports readable and saves the receipt fields in the new format', async () => {
+test('Keeps older reports readable and round-trips sources for income, spending, and savings', async () => {
   const bank = income('salary', 80_000);
   let cells = [
     ['Monthwell monthly ledger v1', month, 'BDT', 'old-revision'],
@@ -102,10 +106,19 @@ test('Keeps older reports readable and saves the receipt fields in the new forma
   const legacy = await loadReport(drive, folder, month);
   assert.deepEqual(legacy.record.entries, [bank]);
   assert.equal(summarizeBankIncome(legacy.record).unclassified, 1);
-  const record = { ...legacy.record, entries: [{ ...bank, receivedAs: 'bank', taxBasisBdt: 0 }] };
+  const record = { ...legacy.record, entries: [
+    { ...bank, receivedAs: 'bank', taxBasisBdt: 0 },
+    income('groceries', 2_000, { type: 'Needs', category: 'Groceries', receivedAs: 'cash' }),
+    income('investing', 3_000, { type: 'Savings', category: 'Investment', receivedAs: 'bank' }),
+    income('previous', 2_500, { type: 'Wants', category: 'Shopping' }),
+    income('other-income', 4_000, { receivedAs: 'other' }),
+  ] };
   const saved = await saveReport(drive, record, legacy.revision);
   assert.equal(cells[0][0], 'Monthwell monthly ledger v2');
-  assert.deepEqual(cells[8].slice(6), ['bank', 0]);
+  assert.equal(cells[7][6], 'Source');
+  assert.deepEqual(cells.slice(8).map(row => row.slice(6)), [
+    ['bank', 0], ['cash', ''], ['bank', ''], ['', ''], ['other', ''],
+  ]);
   assert.deepEqual((await loadReport(drive, folder, month)).record, record);
   assert.equal((await saveReport(drive, record, saved.revision)).revision, saved.revision);
   assert.equal(writes, 1);

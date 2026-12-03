@@ -14,11 +14,7 @@ const paths = {
   '/ledger.js': ['text/javascript; charset=utf-8', 'ledger.js'],
   '/privacy': ['text/html; charset=utf-8', 'privacy.html'],
   '/fonts/plus-jakarta-sans.woff2': ['font/woff2', 'fonts/plus-jakarta-sans.woff2'],
-  '/fonts/ibm-plex-mono-regular.woff2': ['font/woff2', 'fonts/ibm-plex-mono-regular.woff2'],
-  '/fonts/ibm-plex-mono-semibold.woff2': ['font/woff2', 'fonts/ibm-plex-mono-semibold.woff2'],
-  '/fonts/ibm-plex-mono-bold.woff2': ['font/woff2', 'fonts/ibm-plex-mono-bold.woff2'],
   '/fonts/plus-jakarta-sans-OFL.txt': ['text/plain; charset=utf-8', 'fonts/plus-jakarta-sans-OFL.txt'],
-  '/fonts/ibm-plex-mono-OFL.txt': ['text/plain; charset=utf-8', 'fonts/ibm-plex-mono-OFL.txt'],
 };
 
 const assets = Object.fromEntries(await Promise.all(Object.entries(paths).map(async ([route, [mime, file]]) =>

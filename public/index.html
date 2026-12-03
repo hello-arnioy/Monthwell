@@ -70,12 +70,17 @@
         </div>
       </article>
       <article id="plan" class="panel plan">
-        <div class="panel-top"><div><h2>Budget rule</h2><p>Suggested split for this month</p></div><button class="icon-button plan-settings" type="button" id="planSettings" data-icon="sliders" title="Budget inputs" aria-label="Edit budget inputs"></button></div>
-        <div class="rule-line"><div id="ruleName"></div><div id="ruleTag"></div></div>
-        <div class="rule-bar" id="ruleBar" aria-hidden="true"></div>
-        <div class="rule-labels" id="ruleLabels"></div>
-        <div class="investment"><span data-icon="trending"></span><div><strong id="investmentValue"></strong><small id="investmentPriority"></small></div></div>
-        <button id="planDetails" type="button" class="text-button">Compare plans</button>
+        <div class="panel-top"><h2>Budget rule</h2><button class="button light" type="button" id="planSettings"><span data-icon="sliders"></span> Edit inputs</button></div>
+        <div class="rule-summary">
+          <h3 id="ruleName"></h3>
+          <p id="ruleReason"></p>
+        </div>
+        <div class="rule-allocation">
+          <div class="rule-bar" id="ruleBar" aria-hidden="true"></div>
+          <ul class="rule-labels" id="ruleLabels" aria-label="Budget targets"></ul>
+        </div>
+        <div class="investment"><span class="investment-icon" data-icon="trending"></span><div><h3>Investing target</h3><strong id="investmentValue"></strong></div><p id="investmentPriority"></p></div>
+        <button id="planDetails" type="button" class="button light">Compare rules</button>
       </article>
     </section>
 
@@ -122,7 +127,7 @@
 
     <section class="panel transactions" id="activity" aria-label="Transactions">
       <div class="panel-top"><div><h2 id="activityTitle">Recent transactions</h2><p id="entryCount"></p></div><div class="table-controls"><label class="sr-only" for="filter">Filter transactions</label><select id="filter"><option value="all">All types</option><option>Income</option><option>Needs</option><option>Wants</option><option>Savings</option></select><button class="button light" id="export" type="button" title="Download all entries for the selected month as CSV" aria-label="Export transactions as CSV"><span data-icon="download"></span> Export</button></div></div>
-      <div class="table-wrap"><table><thead><tr><th scope="col">Transaction</th><th scope="col">Date</th><th scope="col">Category</th><th scope="col" class="right">Amount</th><th scope="col"><span class="sr-only">Actions</span></th></tr></thead><tbody id="tableBody"></tbody></table></div>
+      <div class="table-wrap" role="region" aria-label="Transaction list" tabindex="0"><table><thead><tr><th scope="col">Transaction</th><th scope="col">Date</th><th scope="col">Category</th><th scope="col">Source</th><th scope="col" class="right">Amount</th><th scope="col"><span class="sr-only">Actions</span></th></tr></thead><tbody id="tableBody"></tbody></table></div>
       <div id="emptyActivity" class="empty-state" hidden><span data-icon="activity"></span><strong id="emptyTitle">No transactions yet</strong><small id="emptyMessage">Add income or an expense to get started.</small><button type="button" class="button light" id="emptyAdd"><span data-icon="plus"></span> Add transaction</button></div>
       <div id="tableFooter" class="table-footer" hidden><button id="viewTransactions" type="button" class="text-button">View all transactions</button></div>
     </section>
@@ -137,12 +142,10 @@
     <label>Description<input name="name" required maxlength="100" placeholder="e.g. Monthly salary"></label>
     <div class="fields-grid"><label>Type<select name="type"><option>Income</option><option>Needs</option><option>Wants</option><option>Savings</option></select></label><label>Category<select name="category"></select></label></div>
     <div class="fields-grid"><label id="amountLabel">Amount<input name="amount" type="text" inputmode="decimal" required placeholder="0.00" maxlength="15"></label><label>Date<input name="date" type="date" required></label></div>
-    <div id="incomeReceipt" class="receipt-fields" hidden>
-      <label>Received as<select name="receivedAs"><option value="">Choose where you received it</option><option value="bank">Bank account</option><option value="cash">Cash in hand</option><option value="other">Other</option></select></label>
-      <div id="bankTaxFields" class="receipt-fields" hidden>
-        <label>Amount for Bangladesh tax (BDT)<input name="taxBasisBdt" type="text" inputmode="decimal" maxlength="15" aria-describedby="bankTaxHelp"></label>
-        <p class="field-note" id="bankTaxHelp"></p>
-      </div>
+    <label>Source<select name="receivedAs" required><option value="">Choose a source</option><option value="cash">Cash</option><option value="bank">Bank account</option><option value="other">Other</option></select></label>
+    <div id="bankTaxFields" class="bank-tax-fields" hidden>
+      <label>Amount for Bangladesh tax (BDT)<input name="taxBasisBdt" type="text" inputmode="decimal" maxlength="15" aria-describedby="bankTaxHelp"></label>
+      <p class="field-note" id="bankTaxHelp"></p>
     </div>
     <p class="field-note" id="entryHelp">Enter income after taxes and paycheck deductions.</p>
     <div class="dialog-error" id="entryError" role="alert" hidden></div>
@@ -169,7 +172,7 @@
 
 <dialog id="compareDialog" aria-labelledby="compareTitle">
   <div class="dialog-top"><div><h2 id="compareTitle">Compare budget rules</h2><p>Targets based on this month’s take-home income.</p></div><button type="button" class="icon-button close-dialog" aria-label="Close" data-icon="x"></button></div>
-  <div class="dialog-fields"><div id="compareRows"></div><p id="ruleReason" class="field-note"></p><p class="field-note"><a target="_blank" rel="noopener" href="https://www.consumerfinance.gov/consumer-tools/educator-tools/youth-financial-education/teach/activities/analyzing-budgets/">Budgeting rule reference</a> · <a target="_blank" rel="noopener" href="https://www.investor.gov/introduction-investing">Savings and investing reference</a></p></div>
+  <div class="dialog-fields"><div id="compareRows"></div><p class="field-note"><a target="_blank" rel="noopener" href="https://www.consumerfinance.gov/consumer-tools/educator-tools/youth-financial-education/teach/activities/analyzing-budgets/">Budgeting rule reference</a> · <a target="_blank" rel="noopener" href="https://www.investor.gov/introduction-investing">Savings and investing reference</a></p></div>
 </dialog>
 
 <dialog id="monthDialog" aria-labelledby="monthTitle">
