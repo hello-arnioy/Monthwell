@@ -18,6 +18,7 @@
       <button class="nav-item selected" type="button" data-view="overview" aria-current="page"><span data-icon="grid"></span> Overview</button>
       <button class="nav-item" type="button" data-view="activity"><span data-icon="activity"></span> Transactions</button>
       <button class="nav-item" type="button" data-view="bills"><span data-icon="bill"></span> Bills</button>
+      <button class="nav-item" type="button" data-view="balances"><span data-icon="wallet"></span> Debt &amp; savings</button>
       <button class="nav-item" type="button" data-view="history"><span data-icon="calendar"></span> All months</button>
       <button class="nav-item" type="button" data-view="plan"><span data-icon="pie"></span> Budget plan</button>
       <button class="nav-item" type="button" data-view="tax"><span data-icon="calculator"></span> Bangladesh tax</button>
@@ -112,6 +113,31 @@
       <p id="billListNote" class="field-note" hidden></p>
     </section>
 
+    <section id="balancesView" aria-labelledby="pageTitle" hidden>
+      <div class="balances-toolbar">
+        <p class="field-note" id="balancesStatus" role="status"></p>
+        <button class="button light" id="refreshBalances" type="button" hidden>Refresh from Drive</button>
+      </div>
+      <p id="balancesNotice" class="history-notice" role="status" hidden></p>
+      <div id="balanceMetrics" class="balance-metrics" aria-label="Balance totals">
+        <article class="panel balance-metric"><h2>Outstanding debt</h2><ul id="debtBalanceTotal" class="balance-amounts"></ul></article>
+        <article class="panel balance-metric"><h2>Monthly installments</h2><ul id="installmentTotal" class="balance-amounts"></ul></article>
+        <article class="panel balance-metric balance-metric-savings"><h2>Total savings</h2><ul id="savingsBalanceTotal" class="balance-amounts"></ul></article>
+      </div>
+      <div class="balance-lists">
+        <article class="panel balance-panel" aria-labelledby="debtListTitle">
+          <div class="panel-top"><h2 id="debtListTitle">Debts, dues &amp; loans</h2><button class="button primary" id="addDebt" type="button"><span data-icon="plus"></span> Add debt</button></div>
+          <ul class="balance-list" id="debtBalances" aria-label="Debts, dues, and loans"></ul>
+          <p id="debtBalancesEmpty" class="balance-empty" hidden>No debts, dues, or loans recorded.</p>
+        </article>
+        <article class="panel balance-panel" aria-labelledby="savingsListTitle">
+          <div class="panel-top"><h2 id="savingsListTitle">Savings, DPS &amp; FDR</h2><button class="button primary" id="addSavings" type="button"><span data-icon="plus"></span> Add savings</button></div>
+          <ul class="balance-list" id="savingsBalances" aria-label="Savings, DPS, and FDR"></ul>
+          <p id="savingsBalancesEmpty" class="balance-empty" hidden>No savings, DPS, or FDR balances recorded.</p>
+        </article>
+      </div>
+    </section>
+
     <section id="taxView" aria-label="Bangladesh income tax estimate" hidden>
       <div class="tax-grid">
         <article class="panel tax-main">
@@ -195,6 +221,27 @@
     <p class="field-note" id="billSaving" role="status" hidden>Saving to Google Drive…</p>
   </div>
   <div class="dialog-actions"><button type="button" id="deleteBill" class="button danger" hidden>Delete bill</button><button type="button" class="button light close-dialog">Cancel</button><button type="submit" class="button primary">Save bill</button></div>
+</form>
+</dialog>
+
+<dialog id="balanceDialog" aria-labelledby="balanceFormTitle">
+<form id="balanceForm">
+  <div class="dialog-top">
+    <div><h2 id="balanceFormTitle">Add debt</h2><p id="balanceFormDescription"></p></div>
+    <button type="button" class="icon-button close-dialog" aria-label="Close" data-icon="x"></button>
+  </div>
+  <div class="dialog-fields">
+    <label>Name<input name="name" required maxlength="100"></label>
+    <div class="fields-grid"><label>Type<select name="type"></select></label><label>Currency<select name="currency"></select></label></div>
+    <label><span id="balanceAmountLabel">Outstanding balance</span><input name="balance" inputmode="decimal" required maxlength="15" placeholder="0.00"></label>
+    <label id="balanceMonthlyField"><span id="balanceMonthlyLabel">Monthly repayment</span><input name="monthly" inputmode="decimal" maxlength="15" placeholder="0.00" aria-describedby="balanceMonthlyNote"></label>
+    <p id="balanceMonthlyNote" class="field-note">Leave blank if there is no monthly payment.</p>
+    <label id="balanceDateField"><span id="balanceDateLabel">Next due date (optional)</span><input name="date" type="date"></label>
+    <p id="balanceDeleteNote" class="field-note" hidden>Remove this record and its balance from your list.</p>
+    <div id="balanceError" class="dialog-error" role="alert" hidden></div>
+    <p id="balanceSaving" class="field-note" role="status" hidden>Saving to Google Drive…</p>
+  </div>
+  <div class="dialog-actions"><button id="deleteBalance" type="button" class="button danger" hidden>Delete</button><button type="button" class="button light close-dialog">Cancel</button><button id="saveBalance" type="submit" class="button primary">Save debt</button></div>
 </form>
 </dialog>
 

@@ -174,28 +174,28 @@ export async function createGoogleDrive(credentials, request = fetch) {
     return report.id;
   }
 
-  async function findBills(folder) {
+  async function findPersonalSheet(folder, marker, label) {
     if (!DRIVE_ID.test(folder)) throw new GoogleError('The Monthwell folder could not be opened.', 'invalid_folder');
     const page = await list("trashed = false and 'me' in owners and mimeType = '" + SHEET_TYPE + "' and '" + folder +
-      "' in parents and " + filterProperty('monthwell', 'bills-v1'), 5);
+      "' in parents and " + filterProperty('monthwell', marker), 5);
     if (page.incompleteSearch || page.nextPageToken || page.files?.length > 1) {
-      throw new GoogleError('Drive could not identify a single recurring bills spreadsheet. Check the Monthwell folder and refresh.', 'bills_ambiguous');
+      throw new GoogleError('Drive could not identify a single ' + label + ' spreadsheet. Check the Monthwell folder and refresh.', 'sheet_ambiguous');
     }
     const report = page.files?.[0];
     if (!report) return null;
-    if (!isPrivate(report) || report.mimeType !== SHEET_TYPE || !report.parents?.includes(folder) || report.appProperties?.monthwell !== 'bills-v1') {
-      throw new GoogleError('Make the recurring bills spreadsheet private in your Monthwell folder before opening it.', 'report_not_private');
+    if (!isPrivate(report) || report.mimeType !== SHEET_TYPE || !report.parents?.includes(folder) || report.appProperties?.monthwell !== marker) {
+      throw new GoogleError('Make the ' + label + ' spreadsheet private in your Monthwell folder before opening it.', 'report_not_private');
     }
     return report.id;
   }
 
-  async function createBills(folder) {
+  async function createPersonalSheet(folder, marker, title) {
     if (!DRIVE_ID.test(folder)) throw new GoogleError('The Monthwell folder could not be opened.', 'invalid_folder');
     const report = await createFile({
-      name: 'Monthwell · Recurring bills', mimeType: SHEET_TYPE, parents: [folder], appProperties: { monthwell: 'bills-v1' },
+      name: 'Monthwell · ' + title, mimeType: SHEET_TYPE, parents: [folder], appProperties: { monthwell: marker },
     });
-    if (!isPrivate(report) || !report.parents?.includes(folder)) {
-      throw new GoogleError('Drive did not create a private recurring bills spreadsheet in your Monthwell folder.', 'report_not_private');
+    if (!isPrivate(report) || report.mimeType !== SHEET_TYPE || !report.parents?.includes(folder) || report.appProperties?.monthwell !== marker) {
+      throw new GoogleError('Drive did not create a private ' + title.toLowerCase() + ' spreadsheet in your Monthwell folder.', 'report_not_private');
     }
     return report.id;
   }
@@ -216,5 +216,10 @@ export async function createGoogleDrive(credentials, request = fetch) {
   }
 
   const writeCells = (id, requests) => google(SHEETS + '/' + encoding(id) + ':batchUpdate', 'POST', { requests });
-  return { profile, getFolder, listReports, findMonth, createMonth, findBills, createBills, sheetInfo, readCells, writeCells };
+  return { profile, getFolder, listReports, findMonth, createMonth, sheetInfo, readCells, writeCells,
+    findBills: folder => findPersonalSheet(folder, 'bills-v1', 'recurring bills'),
+    createBills: folder => createPersonalSheet(folder, 'bills-v1', 'Recurring bills'),
+    findBalances: folder => findPersonalSheet(folder, 'balances-v1', 'debt and savings'),
+    createBalances: folder => createPersonalSheet(folder, 'balances-v1', 'Debt and savings'),
+  };
 }

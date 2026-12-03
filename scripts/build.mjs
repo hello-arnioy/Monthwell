@@ -13,6 +13,8 @@ const paths = {
   '/tax.js': ['text/javascript; charset=utf-8', 'tax.js'],
   '/ledger.js': ['text/javascript; charset=utf-8', 'ledger.js'],
   '/bills.js': ['text/javascript; charset=utf-8', 'bills.js'],
+  '/balances.js': ['text/javascript; charset=utf-8', 'balances.js'],
+  '/balances-view.js': ['text/javascript; charset=utf-8', 'balances-view.js'],
   '/privacy': ['text/html; charset=utf-8', 'privacy.html'],
   '/fonts/plus-jakarta-sans.woff2': ['font/woff2', 'fonts/plus-jakarta-sans.woff2'],
   '/fonts/plus-jakarta-sans-OFL.txt': ['text/plain; charset=utf-8', 'fonts/plus-jakarta-sans-OFL.txt'],

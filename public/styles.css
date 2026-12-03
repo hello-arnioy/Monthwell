@@ -391,6 +391,35 @@ dialog::backdrop { background: #1a342974; }
 .bill-actions .icon-button { width: 2.5rem; height: 2.5rem; }
 .bill-calendar-help { display: grid; gap: var(--space-2); justify-items: start; padding: var(--space-3); background: var(--lime-wash); border-radius: .5rem; }
 #billListNote { margin-top: var(--space-3); }
+.balances-toolbar { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: var(--space-3); margin-bottom: var(--space-4); }
+.balances-toolbar p:empty { display: none; }
+.balance-metrics, .balance-lists { display: grid; gap: var(--space-4); }
+.balance-metrics { grid-template-columns: repeat(3, minmax(0, 1fr)); margin-bottom: var(--space-4); }
+.balance-lists { grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: start; }
+.balance-metric h2 { color: var(--muted); font-size: .875rem; font-weight: 650; }
+.balance-metric-savings { background: var(--lime-wash); border-color: var(--lime-border); }
+.balance-metric-savings h2 { color: var(--lime-ink); }
+.balance-amounts, .balance-list { display: grid; gap: var(--space-2); margin: var(--space-2) 0 0; padding: 0; list-style: none; }
+.balance-amounts li { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--space-1) var(--space-2); }
+.balance-amounts strong { font-size: clamp(1.375rem, 2.5vw, 2rem); font-weight: 740; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.balance-amounts li span { color: var(--muted); font-size: .8125rem; font-weight: 650; }
+.balance-panel .panel-top { align-items: center; flex-wrap: wrap; }
+.balance-list { gap: 0; margin-top: var(--space-4); }
+.balance-list:empty { display: none; }
+.balance-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(4rem, max-content) auto;
+  gap: var(--space-1) var(--space-2);
+  align-items: center;
+  padding: var(--space-3) 0;
+  border-top: 1px solid var(--border);
+}
+.balance-row:last-child { padding-bottom: 0; }
+.balance-row-title { display: grid; gap: var(--space-1); overflow-wrap: anywhere; }
+.balance-row-title span, .balance-row-note { color: var(--muted); font-size: .875rem; }
+.balance-row-note { grid-column: 1 / -1; overflow-wrap: anywhere; }
+.balance-row-amount { text-align: right; font-size: .875rem; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.balance-empty { margin-top: var(--space-4); padding-top: var(--space-3); border-top: 1px solid var(--border); color: var(--muted); font-size: .875rem; line-height: 1.5; }
 .month-reports .history-notice { margin-inline: var(--panel-padding); }
 .month-reports td:first-child { font-weight: 675; }
 .month-reports td:first-child small { display: block; color: var(--muted); font-size: .78rem; font-weight: 480; margin-top: var(--space-1); }
@@ -405,14 +434,15 @@ dialog::backdrop { background: #1a342974; }
 @media (max-width: 540px) {
   .rail { justify-content: center; }
   .rail-body { width: 100%; }
-  .navigation { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); }
-  .nav-item { width: 100%; min-height: 2.5rem; justify-content: center; padding-inline: var(--space-1); text-align: center; }
+  .navigation { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); }
+  .nav-item { width: 100%; min-height: 3rem; flex-direction: column; justify-content: center; padding-inline: var(--space-1); gap: var(--space-1); text-align: center; font-size: .78rem; line-height: 1.2; }
   .nav-item span { flex: 0 0 auto; }
 }
 
 @container (max-width: 48rem) {
   .metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .analysis, .tax-grid { grid-template-columns: minmax(0, 1fr); }
+  .balance-lists { grid-template-columns: minmax(0, 1fr); }
 }
 @container (max-width: 36rem) {
   .bill-row { grid-template-columns: minmax(0, 1fr) minmax(0, max-content); align-items: start; row-gap: var(--space-2); }
@@ -428,4 +458,7 @@ dialog::backdrop { background: #1a342974; }
   .rule-target-amounts { grid-column: 1 / -1; grid-template-columns: minmax(0, 1fr) auto; align-items: baseline; }
   .bill-reminders { grid-template-columns: auto minmax(0, 1fr); }
   .bill-reminders .button { grid-column: 2; justify-self: start; }
+  .balance-metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-2); }
+  .balance-metric-savings { grid-column: 1 / -1; }
+  .balance-row { grid-template-columns: minmax(0, 1fr) minmax(4rem, 35%) auto; }
 }

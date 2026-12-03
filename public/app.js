@@ -3,6 +3,7 @@ import { googleClientId } from '/config.js';
 import { authorizeGoogle, createGoogleDrive, loadGoogleProvider } from '/google.js';
 import { loadReport, saveReport } from '/ledger.js';
 import { billCalendar, billEntryId, billsForMonth, changeBill, loadBills, nextBillMonth, saveBills } from '/bills.js';
+import { setupBalanceView } from '/balances-view.js';
 import { findSavedReports, readSavedReports } from '/history.js';
 import { bangladeshIncomeYear, defaultTaxProfile, estimateBangladeshTax, summarizeBankIncome, taxpayerCategories } from '/tax.js';
 
@@ -86,7 +87,7 @@ function hasDrafts() {
 }
 
 window.addEventListener('beforeunload', event => {
-  if (hasDrafts() || state.bills.saving) {
+  if (hasDrafts() || state.bills.saving || balances.saving) {
     event.preventDefault();
     event.returnValue = '';
   }
@@ -289,8 +290,8 @@ function render() {
   notice.hidden = !monthlyView || (!pending && !unavailable);
   notice.textContent = pending ? 'Loading ' + monthLabel(month) + ' from Drive…' : 'This report could not be loaded. Try refreshing in All months.';
   displayMonthName();
-  $('monthControl').hidden = view === 'history';
-  $('demoBanner').hidden = state.started;
+  $('monthControl').hidden = view === 'history' || view === 'balances';
+  $('demoBanner').hidden = state.started || view === 'balances';
   $('overview').hidden = view !== 'overview' || pending || unavailable;
   $('analysis').hidden = !['overview', 'plan'].includes(view) || pending || unavailable;
   $('distribution').hidden = view === 'plan';
@@ -299,6 +300,7 @@ function render() {
   $('taxView').hidden = view !== 'tax';
   $('allMonths').hidden = view !== 'history';
   $('billsView').hidden = view !== 'bills';
+  $('balancesView').hidden = view !== 'balances';
   if (view === 'overview' || view === 'plan') {
     const totals = summarize(record.entries);
     if (view === 'overview') renderTotals(record, totals);
@@ -308,6 +310,7 @@ function render() {
   if (view === 'tax') renderTax();
   if (view === 'history') renderAllMonths();
   renderBills();
+  balances.render();
   if ($('monthDialog').open) renderMonthPicker();
   renderDriveLabel();
 }
@@ -316,6 +319,7 @@ const views = {
   overview: ['Overview', 'Monthly overview', 'Track your cash flow and give every part of your income a purpose.'],
   activity: ['Transactions', 'Transactions', 'Review and edit income, expenses, savings, and investments.'],
   bills: ['Bills', 'Recurring bills', 'Set up fixed expenses once and track each month’s payments.'],
+  balances: ['Debt & savings', 'Debt & savings', 'See what you owe, what you pay each month, and how much you’ve saved.'],
   history: ['All months', 'All months', 'Review your monthly records from the Monthwell folder in Google Drive.'],
   plan: ['Budget plan', 'Budget plan', 'See what your income can cover and how much you can set aside.'],
   tax: ['Bangladesh tax', 'Bangladesh tax', 'Estimate annual income tax from recorded bank deposits.'],
@@ -1026,7 +1030,7 @@ function updateDriveDialog() {
   const folder = state.folder;
   const display = $('selectedFolder');
   const connected = Boolean(driveClient);
-  const busy = driveBusy || accountBusy || state.bills.saving;
+  const busy = driveBusy || accountBusy || state.bills.saving || balances.saving;
   display.hidden = !connected;
   if (connected) {
     display.replaceChildren(node('div', 'Google account'), node('strong', driveClient.profile.email));
@@ -1100,7 +1104,7 @@ function openDrive() {
 for (const id of ['openDrive', 'headerDrive', 'footerDrive']) $(id).addEventListener('click', openDrive);
 
 $('driveConnect').addEventListener('click', async () => {
-  if (accountBusy || driveBusy || state.bills.saving || !googleProvider) return;
+  if (accountBusy || driveBusy || state.bills.saving || balances.saving || !googleProvider) return;
   accountBusy = true;
   showDriveStatus('Choose your Google account…');
   updateDriveDialog();
@@ -1123,11 +1127,12 @@ $('driveConnect').addEventListener('click', async () => {
       state.history = null;
     }
     driveClient = next;
+    balances.connect(next);
     reconnect = false;
     state.started = true;
     announce('');
     $('driveDialog').close();
-    if (newAccount) setView('history');
+    if (newAccount && view !== 'balances') setView('history');
     void syncDriveHistory();
     void syncBills();
   } catch (error) {
@@ -1137,14 +1142,16 @@ $('driveConnect').addEventListener('click', async () => {
     updateDriveDialog();
     renderDriveLabel();
     renderBills();
+    balances.render();
   }
 });
 
 $('signOut').addEventListener('click', () => {
-  if (!driveClient || driveBusy || accountBusy || state.bills.saving) return;
+  if (!driveClient || driveBusy || accountBusy || state.bills.saving || balances.saving) return;
   if (hasDrafts() && !window.confirm('Sign out and discard this account’s unsaved changes?')) return;
   historyController?.abort();
   driveClient = null;
+  balances.connect(null);
   reconnect = false;
   state = freshState();
   taxForm.removeAttribute('data-income-year');
@@ -1231,5 +1238,17 @@ $('saveDrive').addEventListener('click', async () => {
   }
 });
 
+const balances = setupBalanceView({
+  $, node, icon, money, openDrive,
+  driveStatus: () => ({ busy: driveBusy || accountBusy, expired: reconnect, currency: current().currency }),
+  onSaved(folder, message) {
+    state.folder = folder;
+    announce(message);
+  },
+  onExpired() {
+    reconnect = true;
+    renderDriveLabel();
+  },
+});
 render();
 prepareGoogleProvider();
