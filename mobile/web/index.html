@@ -140,13 +140,17 @@
         <article class="panel balance-metric"><h2>Monthly installments</h2><ul id="installmentTotal" class="balance-amounts"></ul></article>
         <article class="panel balance-metric balance-metric-savings"><h2>Total savings</h2><ul id="savingsBalanceTotal" class="balance-amounts"></ul></article>
       </div>
+      <div class="balance-tabs" role="tablist" aria-label="Debt and savings lists">
+        <button id="balancesDebtTab" class="balance-tab" type="button" role="tab" aria-selected="true" aria-controls="balancesDebtPanel" data-balance-tab="debt">Debts</button>
+        <button id="balancesSavingsTab" class="balance-tab" type="button" role="tab" tabindex="-1" aria-selected="false" aria-controls="balancesSavingsPanel" data-balance-tab="savings">Savings</button>
+      </div>
       <div class="balance-lists">
-        <article class="panel balance-panel" aria-labelledby="debtListTitle">
+        <article id="balancesDebtPanel" class="panel balance-panel" role="tabpanel" aria-labelledby="balancesDebtTab" tabindex="0">
           <div class="panel-top"><h2 id="debtListTitle">Debts, dues &amp; loans</h2><button class="button primary" id="addDebt" type="button"><span data-icon="plus"></span> Add debt</button></div>
           <ul class="balance-list" id="debtBalances" aria-label="Debts, dues, and loans"></ul>
           <p id="debtBalancesEmpty" class="balance-empty" hidden>No debts, dues, or loans recorded.</p>
         </article>
-        <article class="panel balance-panel" aria-labelledby="savingsListTitle">
+        <article id="balancesSavingsPanel" class="panel balance-panel" role="tabpanel" aria-labelledby="balancesSavingsTab" tabindex="0" hidden>
           <div class="panel-top"><h2 id="savingsListTitle">Savings, DPS, FDR &amp; prize bonds</h2><button class="button primary" id="addSavings" type="button"><span data-icon="plus"></span> Add savings</button></div>
           <ul class="balance-list" id="savingsBalances" aria-label="Savings, DPS, FDR, and prize bonds"></ul>
           <p id="savingsBalancesEmpty" class="balance-empty" hidden>No savings or prize bonds recorded.</p>
@@ -194,6 +198,16 @@
       <div id="emptyActivity" class="empty-state" hidden><span data-icon="activity"></span><strong id="emptyTitle">No transactions yet</strong><small id="emptyMessage">Add income or an expense to get started.</small><button type="button" class="button light" id="emptyAdd"><span data-icon="plus"></span> Add transaction</button></div>
       <div id="tableFooter" class="table-footer" hidden><button id="viewTransactions" type="button" class="text-button">View all transactions</button></div>
     </section>
+    <section id="moreView" class="panel more-page" aria-labelledby="pageTitle" hidden>
+      <nav class="more-nav" aria-label="More pages">
+        <button class="nav-item" type="button" data-view="balances"><span data-icon="wallet"></span> Debt &amp; savings</button>
+        <button class="nav-item" type="button" data-view="plan"><span data-icon="pie"></span> Budget plan</button>
+        <button class="nav-item" type="button" data-view="tax"><span data-icon="calculator"></span> Bangladesh tax</button>
+        <button class="nav-item" type="button" data-view="history"><span data-icon="calendar"></span> All months</button>
+        <button class="nav-item" type="button" id="moreDrive"><span data-icon="cloud"></span> Drive settings</button>
+      </nav>
+    </section>
+
     <footer class="page-footer"><a href="/privacy.html" class="text-button">Privacy</a><button type="button" id="footerDrive" class="text-button"><span data-icon="cloud"></span> Drive storage</button></footer>
   </main>
 </div>
@@ -202,19 +216,13 @@
   <button class="dock-item selected" type="button" data-view="overview" aria-current="page"><span data-icon="grid"></span> Overview</button>
   <button class="dock-item" type="button" data-view="activity"><span data-icon="activity"></span> Transactions</button>
   <button class="dock-item" type="button" data-view="bills"><span data-icon="bill"></span> Bills</button>
-  <button class="dock-item" type="button" id="openMore" aria-haspopup="dialog"><span data-icon="more"></span> More</button>
+  <button class="dock-item" type="button" id="openMore" data-view="more"><span data-icon="more"></span> More</button>
 </nav>
 
-<dialog id="moreDialog" class="more-dialog" aria-labelledby="moreTitle">
-  <div class="dialog-top"><h2 id="moreTitle">More pages</h2><button type="button" class="icon-button close-dialog" aria-label="Close" data-icon="x"></button></div>
-  <nav class="more-nav" aria-label="More pages">
-    <button class="nav-item" type="button" data-view="balances"><span data-icon="wallet"></span> Debt &amp; savings</button>
-    <button class="nav-item" type="button" data-view="plan"><span data-icon="pie"></span> Budget plan</button>
-    <button class="nav-item" type="button" data-view="tax"><span data-icon="calculator"></span> Bangladesh tax</button>
-    <button class="nav-item" type="button" data-view="history"><span data-icon="calendar"></span> All months</button>
-    <button class="nav-item" type="button" id="moreDrive"><span data-icon="cloud"></span> Drive settings</button>
-  </nav>
-</dialog>
+<div id="transactionMenu" class="transaction-menu" role="menu" aria-label="Transaction actions" hidden>
+  <button id="transactionMenuEdit" class="transaction-menu-action" type="button" role="menuitem" tabindex="-1"><span data-icon="edit"></span> Edit</button>
+  <button id="transactionMenuDelete" class="transaction-menu-action delete" type="button" role="menuitem" tabindex="-1"><span data-icon="trash"></span> Delete</button>
+</div>
 
 <dialog id="entryDialog" aria-labelledby="entryTitle">
 <form id="entryForm">

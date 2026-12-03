@@ -33,7 +33,29 @@ export function setupBalanceView({ $, node, icon, money, openDrive, driveStatus,
   let scanRequest = 0;
   const paymentDialog = $('dpsDialog');
   const paymentForm = $('dpsForm');
+  const tabs = [...view.querySelectorAll('[data-balance-tab]')];
   $('viewDps').addEventListener('click', viewDps);
+
+  function selectTab(group, focus = false) {
+    for (const tab of tabs) {
+      const selected = tab.dataset.balanceTab === group;
+      tab.setAttribute('aria-selected', String(selected));
+      tab.tabIndex = selected ? 0 : -1;
+      $(tab.getAttribute('aria-controls')).hidden = !selected;
+      if (selected && focus) tab.focus();
+    }
+  }
+
+  for (const [index, tab] of tabs.entries()) {
+    tab.addEventListener('click', () => selectTab(tab.dataset.balanceTab));
+    tab.addEventListener('keydown', event => {
+      if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return;
+      event.preventDefault();
+      const next = event.key === 'Home' ? 0 : event.key === 'End' ? tabs.length - 1 :
+        (index + (event.key === 'ArrowRight' ? 1 : tabs.length - 1)) % tabs.length;
+      selectTab(tabs[next].dataset.balanceTab, true);
+    });
+  }
 
   function connect(drive) {
     session = { drive, entries: [], revision: null, loaded: false, loading: false, saving: false, error: '' };
@@ -88,18 +110,28 @@ export function setupBalanceView({ $, node, icon, money, openDrive, driveStatus,
       notes.push((entry.kind === 'debt' ? 'Due ' : 'Matures ') + dateFormat.format(new Date(entry.date + 'T00:00:00Z')));
     }
     if (notes.length) row.append(node('small', notes.join(' · '), 'balance-row-note'));
-    if (entry.type === 'dps' && session.drive) {
+    if (entry.type === 'dps') {
       const month = todayMonth();
       const paid = entry.payments?.find(payment => payment.month === month);
+      const due = dpsDue(entry, month);
+      const latest = entry.payments?.reduce((last, payment) => !last || payment.month > last.month ? payment : last, null);
+      const period = node('div', null, 'dps-period');
+      const status = node('span', paid ? 'Paid · ' + formatted(entry, paid.amount) :
+        !session.drive ? 'No payment recorded' : due ? 'Payment due' : 'No payment scheduled', 'dps-status');
+      status.dataset.state = paid ? 'paid' : due && session.drive ? 'due' : 'inactive';
+      period.append(node('strong', formatMonth(month)), status);
+      if (!paid && latest) period.append(node('small', 'Last paid ' + formatMonth(latest.month), 'dps-last-paid'));
+      row.append(period);
+      if (!session.drive) return row;
       const actions = node('div', null, 'dps-actions');
-      if (dpsDue(entry, month) || paid) {
+      if (due || paid) {
         const action = node('button', paid ? 'Edit ' + formatMonth(month) + ' payment' : 'Confirm ' + formatMonth(month) + ' payment', 'button light');
         action.type = 'button';
         action.disabled = disabled;
         action.addEventListener('click', () => openPayment(entry, month));
         actions.append(action);
       }
-      if (entry.monthly > 0 && !dpsDue(entry, month) && !paid && entry.starts > month) {
+      if (entry.monthly > 0 && !due && !paid && entry.starts > month) {
         actions.append(node('small', 'Payments start ' + formatMonth(entry.starts), 'field-note'));
       }
       if (entry.payments?.length) {
@@ -404,5 +436,5 @@ export function setupBalanceView({ $, node, icon, money, openDrive, driveStatus,
     $('deleteBalance').textContent = 'Confirm delete';
     $('balanceDeleteNote').hidden = false;
   });
-  return { connect, render, get saving() { return session.saving; } };
+  return { connect, render, selectTab, get saving() { return session.saving; } };
 }

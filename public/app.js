@@ -21,6 +21,7 @@ const icons = {
   cloud: '<path d="M7 18a4 4 0 1 1 .5-8A5.5 5.5 0 0 1 18 9a4.5 4.5 0 0 1-.5 9H7Z"/>',
   check: '<path d="m5 12 4 4L19 6"/>',
   info: '<circle cx="12" cy="12" r="9"/><path d="M12 11v5m0-8h.01"/>',
+  entryMenu: '<path d="M12 5h.01M12 12h.01M12 19h.01" stroke-width="3"/>',
   more: '<path d="M5 12h.01M12 12h.01M19 12h.01" stroke-width="3"/>',
   settings: '<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 0 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1.1 1.5v.2a2 2 0 0 1-4 0v-.2a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 0 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1.1H3a2 2 0 0 1 0-4h.2A1.7 1.7 0 0 0 4.7 9a1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 0 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3A1.7 1.7 0 0 0 10 3.2V3a2 2 0 0 1 4 0v.2A1.7 1.7 0 0 0 15.1 4.7a1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 0 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8A1.7 1.7 0 0 0 21 10h.2a2 2 0 0 1 0 4H21a1.7 1.7 0 0 0-1.6 1Z"/>',
   chevronRight: '<path d="m9 6 6 6-6 6"/>',
@@ -234,7 +235,79 @@ function renderPlan(record, totals) {
   $('investmentPriority').hidden = !totals.income;
 }
 
+const transactionMenu = $('transactionMenu');
+const transactionActions = [$('transactionMenuEdit'), $('transactionMenuDelete')];
+let transactionMenuSelection = null;
+
+function closeTransactionMenu({ focus = false } = {}) {
+  if (!transactionMenuSelection) return;
+  const { trigger } = transactionMenuSelection;
+  transactionMenuSelection = null;
+  trigger.setAttribute('aria-expanded', 'false');
+  transactionMenu.hidden = true;
+  if (focus && trigger.isConnected) trigger.focus({ preventScroll: true });
+}
+
+function openTransactionMenu(trigger, entry, index = 0) {
+  if (transactionMenuSelection?.trigger === trigger) {
+    closeTransactionMenu({ focus: true });
+    return;
+  }
+  closeTransactionMenu();
+  transactionMenuSelection = { trigger, entry };
+  trigger.setAttribute('aria-expanded', 'true');
+  transactionMenu.setAttribute('aria-label', 'Actions for ' + entry.name);
+  transactionMenu.hidden = false;
+  const anchor = trigger.getBoundingClientRect();
+  const gap = 8;
+  const left = Math.max(gap, Math.min(anchor.right - transactionMenu.offsetWidth,
+    document.documentElement.clientWidth - transactionMenu.offsetWidth - gap));
+  const below = anchor.bottom + gap;
+  const above = anchor.top - transactionMenu.offsetHeight - gap;
+  const top = below + transactionMenu.offsetHeight <= window.innerHeight - gap || above < gap ? below : above;
+  transactionMenu.style.left = left + 'px';
+  transactionMenu.style.top = Math.max(gap, Math.min(top, window.innerHeight - transactionMenu.offsetHeight - gap)) + 'px';
+  transactionActions[index].focus({ preventScroll: true });
+}
+
+transactionMenu.addEventListener('keydown', event => {
+  const index = transactionActions.indexOf(document.activeElement);
+  const last = transactionActions.length - 1;
+  if (event.key === 'Tab') {
+    closeTransactionMenu({ focus: true });
+  } else if (event.key === 'Escape') {
+    event.preventDefault();
+    closeTransactionMenu({ focus: true });
+  } else if (['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key)) {
+    event.preventDefault();
+    const next = event.key === 'Home' ? 0 : event.key === 'End' ? last :
+      (index + (event.key === 'ArrowDown' ? 1 : last)) % transactionActions.length;
+    transactionActions[next].focus({ preventScroll: true });
+  }
+});
+
+document.addEventListener('pointerdown', event => {
+  if (!transactionMenu.contains(event.target) && !transactionMenuSelection?.trigger.contains(event.target)) closeTransactionMenu();
+});
+document.addEventListener('focusin', event => {
+  if (!transactionMenu.contains(event.target) && !transactionMenuSelection?.trigger.contains(event.target)) closeTransactionMenu();
+});
+window.addEventListener('resize', () => closeTransactionMenu({ focus: transactionMenu.contains(document.activeElement) }));
+window.addEventListener('scroll', () => closeTransactionMenu({ focus: transactionMenu.contains(document.activeElement) }), true);
+
+transactionActions[0].addEventListener('click', () => {
+  const entry = transactionMenuSelection?.entry;
+  closeTransactionMenu({ focus: true });
+  if (entry) openEntry(entry);
+});
+transactionActions[1].addEventListener('click', () => {
+  const entry = transactionMenuSelection?.entry;
+  closeTransactionMenu({ focus: true });
+  if (entry && startTracking() && window.confirm('Delete “' + entry.name + '” from this month?')) deleteTransaction(entry.id);
+});
+
 function renderEntries(record) {
+  closeTransactionMenu({ focus: transactionMenu.contains(document.activeElement) });
   const filter = $('filter').value;
   const entries = [...record.entries].reverse().sort((a, b) => b.date.localeCompare(a.date));
   const filtered = entries.filter(entry => filter === 'all' || filter === entry.type);
@@ -266,22 +339,20 @@ function renderEntries(record) {
     source.append(sourceLabel, node('span', transactionSources[entry.receivedAs] ?? 'Not recorded'));
     const amount = node('td', (entry.type === 'Income' ? '+' : '−') + money(entry.amount, record.currency), 'entry-amount right' + (entry.type === 'Income' ? ' inflow' : ''));
     const action = node('td', null, 'entry-action');
-    if (state.started) {
-      const edit = icon(node('button', null, 'icon-button'), 'edit');
-      edit.id = 'edit-transaction-' + entry.id;
-      edit.type = 'button';
-      edit.setAttribute('aria-label', 'Edit ' + entry.name);
-      edit.title = 'Edit transaction';
-      edit.addEventListener('click', () => openEntry(entry));
-      const remove = icon(node('button', null, 'icon-button'), 'trash');
-      remove.type = 'button';
-      remove.title = 'Delete transaction';
-      remove.setAttribute('aria-label', 'Delete ' + entry.name);
-      remove.addEventListener('click', () => {
-        if (window.confirm('Delete “' + entry.name + '” from this month?')) deleteTransaction(entry.id);
-      });
-      action.append(edit, remove);
-    }
+    const trigger = icon(node('button', null, 'icon-button transaction-menu-trigger'), 'entryMenu');
+    trigger.type = 'button';
+    trigger.title = 'Transaction actions';
+    trigger.setAttribute('aria-label', 'Actions for ' + entry.name);
+    trigger.setAttribute('aria-haspopup', 'menu');
+    trigger.setAttribute('aria-expanded', 'false');
+    trigger.setAttribute('aria-controls', transactionMenu.id);
+    trigger.addEventListener('click', () => openTransactionMenu(trigger, entry));
+    trigger.addEventListener('keydown', event => {
+      if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return;
+      event.preventDefault();
+      openTransactionMenu(trigger, entry, event.key === 'ArrowDown' ? 0 : 1);
+    });
+    action.append(trigger);
     tr.append(detail, node('td', dateLabel(entry.date), 'date'), tag, source, amount, action);
     for (const cell of tr.children) cell.setAttribute('role', 'cell');
     return tr;
@@ -332,8 +403,8 @@ function render() {
   notice.hidden = !monthlyView || (!pending && !unavailable);
   notice.textContent = pending ? 'Loading ' + monthLabel(month) + ' from Drive…' : 'This report could not be loaded. Try refreshing in All months.';
   displayMonthName();
-  $('periodTools').hidden = view === 'history' || view === 'balances';
-  $('demoBanner').hidden = state.started || ['balances', 'bills', 'history'].includes(view);
+  $('periodTools').hidden = ['history', 'balances', 'more'].includes(view);
+  $('demoBanner').hidden = state.started || ['balances', 'bills', 'history', 'more'].includes(view);
   $('demoTitle').textContent = view === 'tax' ? 'Sample tax estimate' : 'Sample month';
   $('overview').hidden = view !== 'overview' || pending || unavailable;
   $('analysis').hidden = !['overview', 'plan'].includes(view) || pending || unavailable;
@@ -344,6 +415,7 @@ function render() {
   $('allMonths').hidden = view !== 'history';
   $('billsView').hidden = view !== 'bills';
   $('balancesView').hidden = view !== 'balances';
+  $('moreView').hidden = view !== 'more';
   if (view === 'overview' || view === 'plan') {
     const totals = summarize(record.entries);
     if (view === 'overview') renderTotals(record, totals);
@@ -366,6 +438,7 @@ const views = {
   history: ['All months', 'All months', 'Review your monthly records from Google Drive.', '#all-months'],
   plan: ['Budget plan', 'Budget plan', 'See what your income can cover and how much you can set aside.', '#budget-plan'],
   tax: ['Bangladesh tax', 'Bangladesh tax', 'Estimate annual income tax from recorded bank deposits.', '#tax'],
+  more: ['More', 'More', '', '#more'],
 };
 
 function viewFromLocation() {
@@ -373,6 +446,7 @@ function viewFromLocation() {
 }
 
 function setView(next, { push = true, focus = true } = {}) {
+  closeTransactionMenu();
   view = next;
   const [crumb, title, description, hash] = views[view];
   if (push && window.location.hash !== hash) window.history.pushState(null, '', window.location.pathname + window.location.search + hash);
@@ -380,6 +454,7 @@ function setView(next, { push = true, focus = true } = {}) {
   $('breadcrumb').textContent = crumb;
   $('pageTitle').textContent = title;
   $('pageDescription').textContent = description;
+  $('pageDescription').hidden = !description;
   $('activityTitle').textContent = view === 'overview' ? 'Recent transactions' : 'All transactions';
   for (const button of document.querySelectorAll('.nav-item[data-view], .dock-item[data-view]')) {
     const active = button.dataset.view === view;
@@ -389,14 +464,13 @@ function setView(next, { push = true, focus = true } = {}) {
   }
   const more = !['overview', 'activity', 'bills'].includes(view);
   $('openMore').classList.toggle('selected', more);
-  $('openMore').setAttribute('aria-label', more ? 'More pages, current page ' + crumb : 'More pages');
+  $('openMore').setAttribute('aria-label', more && view !== 'more' ? 'More, current page ' + crumb : 'More');
   render();
   window.scrollTo({ top: 0, behavior: 'instant' });
   if (focus) $('pageTitle').focus({ preventScroll: true });
 }
 
 for (const button of document.querySelectorAll('button[data-view]')) button.addEventListener('click', () => {
-  if ($('moreDialog').open) $('moreDialog').close();
   setView(button.dataset.view);
 });
 window.addEventListener('hashchange', () => {
@@ -407,14 +481,7 @@ document.querySelector('.skip-link').addEventListener('click', event => {
   event.preventDefault();
   $('main').focus();
 });
-$('openMore').addEventListener('click', () => $('moreDialog').showModal());
-window.matchMedia('(min-width: 881px)').addEventListener('change', event => {
-  if (event.matches && $('moreDialog').open) $('moreDialog').close();
-});
-$('moreDrive').addEventListener('click', () => {
-  $('moreDialog').close();
-  openDrive();
-});
+$('moreDrive').addEventListener('click', openDrive);
 $('viewTransactions').addEventListener('click', () => setView('activity'));
 $('filter').addEventListener('change', () => renderEntries(current()));
 for (const button of document.querySelectorAll('.close-dialog')) button.addEventListener('click', () => button.closest('dialog').close());
@@ -1420,7 +1487,10 @@ async function saveCurrentMonth() {
 const balances = setupBalanceView({
   $, node, icon, money, openDrive,
   todayMonth: () => localDate().slice(0, 7),
-  viewDps: () => setView('balances'),
+  viewDps: () => {
+    balances.selectTab('savings');
+    setView('balances');
+  },
   driveStatus: () => ({ busy: driveBusy || accountBusy, expired: reconnect, currency: current().currency }),
   onSaved(folder, message) {
     state.folder = folder;
