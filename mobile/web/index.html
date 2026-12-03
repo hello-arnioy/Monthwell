@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' https://accounts.google.com/gsi/client; style-src 'self' 'unsafe-inline' https://accounts.google.com/gsi/style; img-src 'self' data:; connect-src 'self' https://accounts.google.com/gsi/ https://www.googleapis.com https://sheets.googleapis.com https://openidconnect.googleapis.com; frame-src https://accounts.google.com/gsi/; object-src 'none'; base-uri 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' https://accounts.google.com/gsi/client 'wasm-unsafe-eval' https://cdn.jsdelivr.net/npm/tesseract.js@6.0.1/dist/ https://cdn.jsdelivr.net/npm/tesseract.js-core@6.0.0/; style-src 'self' 'unsafe-inline' https://accounts.google.com/gsi/style; img-src 'self' data:; connect-src 'self' https://accounts.google.com/gsi/ https://www.googleapis.com https://sheets.googleapis.com https://openidconnect.googleapis.com https://cdn.jsdelivr.net; worker-src 'self' blob:; frame-src https://accounts.google.com/gsi/; object-src 'none'; base-uri 'none'">
 <meta name="theme-color" content="#f3f5ef">
 <title>Monthwell · Personal finances</title>
 <meta name="description" content="Track income, plan your spending, and save monthly records to your Google Drive.">
@@ -79,6 +79,12 @@
       <button id="viewBills" class="button light" type="button">View bills</button>
     </section>
 
+    <section id="dpsReminder" class="bill-reminders" aria-labelledby="dpsReminderTitle" hidden>
+      <span class="bill-reminder-icon" data-icon="bell"></span>
+      <div><h2 id="dpsReminderTitle">DPS payments this month</h2><p id="dpsReminderText"></p></div>
+      <button id="viewDps" class="button light" type="button">Review DPS payments</button>
+    </section>
+
     <section id="analysis" class="analysis" aria-label="Spending and budget plan">
       <article id="distribution" class="panel distribution">
         <div class="panel-top"><div><h2>Income allocation</h2><p>Where your take-home income went</p></div><span class="panel-icon" data-icon="pie"></span></div>
@@ -88,7 +94,7 @@
         </div>
       </article>
       <article id="plan" class="panel plan">
-        <div class="panel-top"><h2>Budget rule</h2><button class="button light" type="button" id="planSettings"><span data-icon="sliders"></span> Edit inputs</button></div>
+        <div class="panel-top"><h2>Budget rule</h2><button class="button light" type="button" id="planSettings"><span data-icon="sliders"></span> Edit budget</button></div>
         <div class="rule-summary">
           <h3 id="ruleName"></h3>
           <p id="ruleReason"></p>
@@ -141,9 +147,9 @@
           <p id="debtBalancesEmpty" class="balance-empty" hidden>No debts, dues, or loans recorded.</p>
         </article>
         <article class="panel balance-panel" aria-labelledby="savingsListTitle">
-          <div class="panel-top"><h2 id="savingsListTitle">Savings, DPS &amp; FDR</h2><button class="button primary" id="addSavings" type="button"><span data-icon="plus"></span> Add savings</button></div>
-          <ul class="balance-list" id="savingsBalances" aria-label="Savings, DPS, and FDR"></ul>
-          <p id="savingsBalancesEmpty" class="balance-empty" hidden>No savings, DPS, or FDR balances recorded.</p>
+          <div class="panel-top"><h2 id="savingsListTitle">Savings, DPS, FDR &amp; prize bonds</h2><button class="button primary" id="addSavings" type="button"><span data-icon="plus"></span> Add savings</button></div>
+          <ul class="balance-list" id="savingsBalances" aria-label="Savings, DPS, FDR, and prize bonds"></ul>
+          <p id="savingsBalancesEmpty" class="balance-empty" hidden>No savings or prize bonds recorded.</p>
         </article>
       </div>
     </section>
@@ -259,17 +265,38 @@
     <button type="button" class="icon-button close-dialog" aria-label="Close" data-icon="x"></button>
   </div>
   <div class="dialog-fields">
-    <label>Name<input name="name" required maxlength="100"></label>
+    <label id="balanceNameField">Name<input name="name" required maxlength="100"></label>
     <div class="fields-grid"><label>Type<select name="type"></select></label><label>Currency<select name="currency"></select></label></div>
-    <label><span id="balanceAmountLabel">Outstanding balance</span><input name="balance" inputmode="decimal" required maxlength="15" placeholder="0.00"></label>
+    <label id="balanceAmountField"><span id="balanceAmountLabel">Outstanding balance</span><input name="balance" inputmode="decimal" required maxlength="15" placeholder="0.00"></label>
     <label id="balanceMonthlyField"><span id="balanceMonthlyLabel">Monthly repayment</span><input name="monthly" inputmode="decimal" maxlength="15" placeholder="0.00" aria-describedby="balanceMonthlyNote"></label>
     <p id="balanceMonthlyNote" class="field-note">Leave blank if there is no monthly payment.</p>
     <label id="balanceDateField"><span id="balanceDateLabel">Next due date (optional)</span><input name="date" type="date"></label>
+    <label id="balanceStartField" hidden>First installment month<input name="starts" type="month"></label>
+    <div id="prizeBondFields" hidden>
+      <label for="prizeBondPhoto">Scan bond photo</label>
+      <input id="prizeBondPhoto" type="file" accept="image/*" aria-describedby="prizeBondScanNote">
+      <p class="field-note" id="prizeBondScanNote" role="status">Choose a close-up of the series and number, or type them below.</p>
+      <div class="fields-grid"><label>Series<input name="series" maxlength="4" placeholder="e.g. কখ"></label><label>Seven-digit number<input name="serial" inputmode="numeric" maxlength="9" placeholder="e.g. 0123456"></label></div>
+      <p class="field-note">Face value ৳100 per bond.</p>
+    </div>
     <p id="balanceDeleteNote" class="field-note" hidden>Remove this record and its balance from your list.</p>
     <div id="balanceError" class="dialog-error" role="alert" hidden></div>
     <p id="balanceSaving" class="field-note" role="status" hidden>Saving to Google Drive…</p>
   </div>
   <div class="dialog-actions"><button id="deleteBalance" type="button" class="button danger" hidden>Delete</button><button type="button" class="button light close-dialog">Cancel</button><button id="saveBalance" type="submit" class="button primary">Save debt</button></div>
+</form>
+</dialog>
+
+<dialog id="dpsDialog" aria-labelledby="dpsTitle">
+<form id="dpsForm">
+  <div class="dialog-top"><div><h2 id="dpsTitle">Confirm DPS payment</h2><p id="dpsName"></p></div><button type="button" class="icon-button close-dialog" aria-label="Close" data-icon="x"></button></div>
+  <div class="dialog-fields">
+    <label>Installment month<input name="month" type="month" required></label>
+    <label><span id="dpsAmountLabel">Amount paid</span><input name="amount" inputmode="decimal" maxlength="15" required></label>
+    <p class="field-note" id="dpsNote">Confirm only after paying. Monthwell adds the amount to your savings.</p>
+    <div id="dpsError" class="dialog-error" role="alert" hidden></div>
+  </div>
+  <div class="dialog-actions"><button id="deleteDpsPayment" type="button" class="button danger" hidden>Delete payment</button><button type="button" class="button light close-dialog">Not now</button><button id="saveDpsPayment" type="submit" class="button primary">Confirm payment</button></div>
 </form>
 </dialog>
 
@@ -283,9 +310,10 @@
     <label>High-interest debt<select name="debt"><option value="unknown">Choose a status</option><option value="yes">I have high-interest debt</option><option value="no">I have no high-interest debt</option></select></label>
     <label>Currency<select name="currency" id="currencySelect"></select></label>
     <p id="currencyNote" class="field-note"></p>
+    <p class="field-note" id="deleteBudgetNote" hidden>Clear this month’s budget inputs and return to the suggested plan.</p>
     <div id="planError" class="dialog-error" role="alert" hidden></div>
   </div>
-  <div class="dialog-actions"><button type="button" class="button light close-dialog">Cancel</button><button type="submit" class="button primary">Update plan</button></div>
+  <div class="dialog-actions"><button type="button" class="button light close-dialog">Cancel</button><button id="deleteBudget" type="button" class="button danger" hidden>Delete inputs</button><button type="submit" class="button primary">Update plan</button></div>
 </form>
 </dialog>
 

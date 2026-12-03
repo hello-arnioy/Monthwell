@@ -15,6 +15,7 @@ const paths = {
   '/bills.js': ['text/javascript; charset=utf-8', 'bills.js'],
   '/balances.js': ['text/javascript; charset=utf-8', 'balances.js'],
   '/balances-view.js': ['text/javascript; charset=utf-8', 'balances-view.js'],
+  '/prize-bonds.js': ['text/javascript; charset=utf-8', 'prize-bonds.js'],
   '/privacy': ['text/html; charset=utf-8', 'privacy.html'],
   '/fonts/plus-jakarta-sans.woff2': ['font/woff2', 'fonts/plus-jakarta-sans.woff2'],
   '/fonts/plus-jakarta-sans-OFL.txt': ['text/plain; charset=utf-8', 'fonts/plus-jakarta-sans-OFL.txt'],
@@ -23,10 +24,11 @@ const paths = {
 const assets = Object.fromEntries(await Promise.all(Object.entries(paths).map(async ([route, [mime, file]]) =>
   [route, [mime, await readFile('public/' + file, mime === 'font/woff2' ? 'base64' : 'utf8')]]
 )));
+const session = await readFile('worker/google-session.js', 'utf8');
 const entry = await readFile('worker/index.js', 'utf8');
 await mkdir('dist/server', { recursive: true });
 await mkdir('dist/.openai', { recursive: true });
-await writeFile('dist/server/index.js', 'const assets = ' + JSON.stringify(assets) + ';\n' + entry);
+await writeFile('dist/server/index.js', 'const assets = ' + JSON.stringify(assets) + ';\n' + session + '\n' + entry);
 await copyFile('.openai/hosting.json', 'dist/.openai/hosting.json');
 
 const worker = await import(pathToFileURL(resolve('dist/server/index.js')));

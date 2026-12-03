@@ -1,5 +1,5 @@
 import { categories, transactionSources, currencies, monthPattern, defaultPriorities, decimalPlaces, minorUnits, validateMonth, summarize, recommend } from './budget.js';
-import { authorizeGoogle, createGoogleDrive, googleClientId, loadGoogleProvider, signOutGoogle } from './google.js';
+import { authorizeGoogle, createGoogleDrive, googleClientId, loadGoogleProvider, rememberGoogle, rememberedProfile, restoreGoogle, signOutGoogle } from './google.js';
 import { loadReport, saveReport } from './ledger.js';
 import { billCalendar, billEntryId, billsForMonth, changeBill, loadBills, nextBillMonth, saveBills } from './bills.js';
 import { setupBalanceView } from './balances-view.js';
@@ -37,6 +37,7 @@ const icons = {
   download: '<path d="M12 3v11m-4-4 4 4 4-4M4 16v4h16v-4"/>',
   x: '<path d="m6 6 12 12M6 18 18 6"/>',
   edit: '<path d="m14.5 5.5 4 4M5 19l1-4 10-10a2.8 2.8 0 0 1 4 4L10 19l-5 1Z"/>',
+  trash: '<path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 10v7m4-7v7"/>',
   folder: '<path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z"/>',
 };
 
@@ -274,7 +275,14 @@ function renderEntries(record) {
       edit.setAttribute('aria-label', 'Edit ' + entry.name);
       edit.title = 'Edit transaction';
       edit.addEventListener('click', () => openEntry(entry));
-      action.append(edit);
+      const remove = icon(node('button', null, 'icon-button'), 'trash');
+      remove.type = 'button';
+      remove.title = 'Delete transaction';
+      remove.setAttribute('aria-label', 'Delete ' + entry.name);
+      remove.addEventListener('click', () => {
+        if (window.confirm('Delete “' + entry.name + '” from this month?')) deleteTransaction(entry.id);
+      });
+      action.append(edit, remove);
     }
     tr.append(detail, node('td', dateLabel(entry.date), 'date'), tag, source, amount, action);
     for (const cell of tr.children) cell.setAttribute('role', 'cell');
@@ -591,7 +599,18 @@ function renderBills() {
       edit.setAttribute('aria-label', 'Edit recurring bill ' + bill.name);
       edit.disabled = saving || Boolean(error);
       edit.addEventListener('click', () => openBill(bill));
-      actions.append(edit);
+      const remove = icon(node('button', null, 'icon-button'), 'trash');
+      remove.type = 'button';
+      remove.title = 'Delete recurring bill';
+      remove.setAttribute('aria-label', 'Delete recurring bill ' + bill.name);
+      remove.disabled = edit.disabled;
+      remove.addEventListener('click', () => {
+        openBill(bill);
+        if (!$('billDialog').open) return;
+        $('deleteBill').click();
+        $('deleteBill').focus();
+      });
+      actions.append(edit, remove);
     }
     row.append(detail, amount, status, actions);
     return row;
@@ -1017,13 +1036,27 @@ $('deleteEntry').addEventListener('click', () => {
     $('deleteEntry').textContent = 'Confirm delete';
     return;
   }
-  const record = current();
   $('entryDialog').close();
-  saveLocal({ ...record, entries: record.entries.filter(entry => entry.id !== editing) });
-  $('topAdd').focus({ preventScroll: true });
+  deleteTransaction(editing);
 });
 
+function deleteTransaction(id) {
+  const record = current();
+  saveLocal({ ...record, entries: record.entries.filter(entry => entry.id !== id) });
+  $('topAdd').focus({ preventScroll: true });
+}
+
 const planForm = $('planForm');
+$('deleteBudget').addEventListener('click', () => {
+  if ($('deleteBudgetNote').hidden) {
+    $('deleteBudgetNote').hidden = false;
+    $('deleteBudget').textContent = 'Confirm delete';
+    return;
+  }
+  $('planDialog').close();
+  saveLocal({ ...current(), priorities: { ...defaultPriorities } });
+  $('planSettings').focus({ preventScroll: true });
+});
 $('currencySelect').replaceChildren(...currencies.map(currency => new Option(currency, currency)));
 $('planSettings').addEventListener('click', () => {
   if (!startTracking()) return;
@@ -1036,6 +1069,9 @@ $('planSettings').addEventListener('click', () => {
   currency.disabled = record.entries.length > 0;
   $('currencyNote').textContent = currency.disabled ? 'This month’s currency is fixed once transactions are entered.' : 'This becomes the default for new months.';
   $('planError').hidden = true;
+  $('deleteBudget').hidden = Object.keys(defaultPriorities).every(key => record.priorities[key] === defaultPriorities[key]);
+  $('deleteBudget').textContent = 'Delete inputs';
+  $('deleteBudgetNote').hidden = true;
   $('planDialog').showModal();
 });
 planForm.addEventListener('submit', event => {
@@ -1196,6 +1232,49 @@ $('headerDrive').addEventListener('click', () => {
   else openDrive();
 });
 
+function connectDrive(next, openReports) {
+  const changed = Boolean(driveClient && driveClient.profile.id !== next.profile.id);
+  const newAccount = changed || !driveClient;
+  historyController?.abort();
+  if (newAccount) {
+    state = freshState();
+    taxForm.removeAttribute('data-income-year');
+    taxForm.reset();
+  } else {
+    state.history = null;
+  }
+  driveClient = next;
+  balances.connect(next);
+  reconnect = false;
+  state.started = true;
+  announce('');
+  if ($('driveDialog').open) $('driveDialog').close();
+  if (openReports && newAccount && view === 'overview') setView('history');
+  void syncDriveHistory();
+  void syncBills();
+}
+
+async function restoreDriveConnection() {
+  if (!googleClientId || accountBusy || driveClient) return;
+  accountBusy = true;
+  renderDriveLabel();
+  try {
+    const credentials = await restoreGoogle();
+    if (credentials) {
+      const next = await createGoogleDrive(credentials);
+      if (rememberedProfile() && next.profile.id !== rememberedProfile()) throw new Error('Choose your Google account to reconnect.');
+      rememberGoogle(credentials, next.profile.id);
+      connectDrive(next, false);
+    }
+  } catch (error) {
+    if (error.status !== 'reauthentication_required') announce(error.message, false, 'error');
+  } finally {
+    accountBusy = false;
+    render();
+    updateDriveDialog();
+  }
+}
+
 $('driveConnect').addEventListener('click', async () => {
   if (accountBusy || driveBusy || state.bills.saving || balances.saving || !googleProvider) return;
   accountBusy = true;
@@ -1205,37 +1284,19 @@ $('driveConnect').addEventListener('click', async () => {
   try {
     const credentials = await authorizeGoogle(googleProvider, googleClientId);
     const next = await createGoogleDrive(credentials);
-    const changed = Boolean(driveClient && driveClient.profile.id !== next.profile.id);
-    if (changed && hasDrafts() && !window.confirm('Switch Google accounts and discard this account’s unsaved changes?')) {
+    if (driveClient && driveClient.profile.id !== next.profile.id && hasDrafts() &&
+        !window.confirm('Switch Google accounts and discard this account’s unsaved changes?')) {
       showDriveStatus('Account switch cancelled. Save your drafts before switching.');
       return;
     }
-    const newAccount = changed || !driveClient;
-    historyController?.abort();
-    if (newAccount) {
-      state = freshState();
-      taxForm.removeAttribute('data-income-year');
-      taxForm.reset();
-    } else {
-      state.history = null;
-    }
-    driveClient = next;
-    balances.connect(next);
-    reconnect = false;
-    state.started = true;
-    announce('');
-    $('driveDialog').close();
-    if (newAccount && view === 'overview') setView('history');
-    void syncDriveHistory();
-    void syncBills();
+    rememberGoogle(credentials, next.profile.id);
+    connectDrive(next, true);
   } catch (error) {
     showDriveError(error);
   } finally {
     accountBusy = false;
+    render();
     updateDriveDialog();
-    renderDriveLabel();
-    renderBills();
-    balances.render();
   }
 });
 
@@ -1350,6 +1411,8 @@ async function saveCurrentMonth() {
 
 const balances = setupBalanceView({
   $, node, icon, money, openDrive,
+  todayMonth: () => localDate().slice(0, 7),
+  viewDps: () => setView('balances'),
   driveStatus: () => ({ busy: driveBusy || accountBusy, expired: reconnect, currency: current().currency }),
   onSaved(folder, message) {
     state.folder = folder;
@@ -1362,3 +1425,4 @@ const balances = setupBalanceView({
 });
 setView(viewFromLocation(), { push: false, focus: false });
 prepareGoogleProvider();
+void restoreDriveConnection();

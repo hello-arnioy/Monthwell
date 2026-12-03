@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { balanceTotals, loadBalances, saveBalances, validBalance } from '../web/balances.js';
+import { balanceTotals, changeDpsPayment, dpsDue, loadBalances, saveBalances, validBalance } from '../web/balances.js';
 
 const entry = { id: 'test-one', kind: 'debt', type: 'loan', name: 'Training loan', currency: 'BDT', balance: 2_500_000,
   monthly: 235_000, date: '2027-01-03' };
@@ -44,7 +44,7 @@ test('Creates, reloads, edits, and deletes balances in a dedicated private sprea
     sheetInfo: async () => ({ title: 'Sheet1', sheetId: 0 }),
     readCells: async (id, _title, _signal, range) => {
       assert.equal(id, 'sheet-balances');
-      assert.equal(range, 'A1:H503');
+      assert.equal(range, 'A1:I503');
       return { values, range };
     },
     writeCells: async (id, [request]) => {
@@ -67,6 +67,32 @@ test('Creates, reloads, edits, and deletes balances in a dedicated private sprea
   await assert.rejects(saveBalances(drive, updated, null), { status: 'balance_conflict' });
   const edited = await saveBalances(drive, updated, original.revision);
   assert.deepEqual((await loadBalances(drive)).entries, updated);
-  await saveBalances(drive, [], edited.revision);
+  const plan = { ...entry, id: 'dps', kind: 'savings', type: 'dps', starts: '2026-12', monthly: 5000, balance: 1000, date: '' };
+  const bond = { id: 'bond', kind: 'savings', type: 'prizebond', name: '৳100 prize bond', balance: 10000,
+    monthly: 0, currency: 'BDT', date: '', series: 'কখ', serial: '0012345' };
+  const paid = changeDpsPayment(plan, '2026-12', plan.monthly, '2026-12');
+  const extra = await saveBalances(drive, [bond, paid, ...updated], edited.revision);
+  const loaded = await loadBalances(drive);
+  assert.equal(loaded.revision, extra.revision);
+  assert.deepEqual(loaded.entries, [paid, ...updated, bond]);
+  assert.equal(balanceTotals(loaded.entries).savings.get('BDT'), 16000);
+  assert(!dpsDue(loaded.entries[0], '2026-12'));
+  assert(dpsDue(loaded.entries[0], '2027-01'));
+  await assert.rejects(saveBalances(drive, [bond, { ...bond, id: 'different' }], extra.revision), /distinct records/);
+  await saveBalances(drive, [], extra.revision);
   assert.deepEqual((await loadBalances(drive)).entries, []);
+});
+
+test('Edits or removes a single DPS installment without counting it twice', () => {
+  const plan = { ...entry, kind: 'savings', type: 'dps', starts: '2026-12', balance: 35000, monthly: 5000, date: '2027-02-02' };
+  assert(!dpsDue(plan, '2026-11'));
+  assert(!dpsDue(plan, '2027-03'));
+  assert.throws(() => changeDpsPayment(plan, '2027-01', 5000, '2026-12'), /valid installment/);
+  const paid = changeDpsPayment(plan, '2026-12', 5000, '2026-12');
+  const corrected = changeDpsPayment(paid, '2026-12', 4500, '2026-12');
+  assert.deepEqual(corrected.payments, [{ month: '2026-12', amount: 4500 }]);
+  assert.equal(balanceTotals([corrected]).savings.get('BDT'), 39500);
+  const cleared = changeDpsPayment(corrected, '2026-12', null, '2026-12');
+  assert(dpsDue(cleared, '2026-12'));
+  assert.equal(balanceTotals([cleared]).savings.get('BDT'), 35000);
 });

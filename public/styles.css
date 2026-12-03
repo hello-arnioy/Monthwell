@@ -557,3 +557,15 @@ dialog::backdrop { background: #15291fe0; }
   .balance-metric-savings { grid-column: 1 / -1; }
   .balance-row { grid-template-columns: minmax(0, 1fr) minmax(4rem, 35%) auto; }
 }
+
+.entry-action { white-space: nowrap; }
+.entry-action .icon-button + .icon-button { margin-inline-start: var(--space-1); }
+#dpsReminder p { margin-top: var(--space-1); color: var(--muted); font-size: .875rem; }
+.dps-actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); grid-column: 1 / -1; }
+.dps-actions .button { white-space: normal; text-align: left; }
+.dps-history { color: var(--muted); font-size: .875rem; }
+.dps-history summary { cursor: pointer; padding: var(--space-2) 0; }
+.dps-history ul { list-style: none; margin: 0; padding: 0; max-height: 15rem; overflow: auto; }
+.dps-history .text-button { padding: var(--space-2); text-align: left; }
+#prizeBondFields { display: grid; gap: var(--space-2); }
+#prizeBondPhoto { width: 100%; }

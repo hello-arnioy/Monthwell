@@ -66,6 +66,61 @@ export function authorizeGoogle(provider, clientId) {
   });
 }
 
+
+const browserPermission = 'monthwell.google.session';
+const browserSignedOut = 'monthwell.google.signed-out';
+
+function storage(method, key, value, lasting = false) {
+  try {
+    return (lasting ? localStorage : sessionStorage)[method](key, value);
+  } catch {
+    return null;
+  }
+}
+
+export function rememberGoogle(credentials) {
+  storage('removeItem', browserSignedOut, undefined, true);
+  if (!credentials.renew) storage('setItem', browserPermission, JSON.stringify(credentials));
+}
+
+async function oauthRequest(action) {
+  return fetch('/auth/google/' + action, {
+    method: 'POST', credentials: 'same-origin', cache: 'no-store', redirect: 'error',
+    headers: { 'X-Monthwell-Session': '1' }, signal: AbortSignal.timeout(20000),
+  });
+}
+
+async function renewBrowserGoogle() {
+  let result;
+  try { result = await oauthRequest('token'); } catch {}
+  if (result?.status === 401) throw new GoogleError('Your Google session expired. Reconnect to continue.', 'reauthentication_required');
+  if (!result?.ok) throw new GoogleError('Google Drive could not be reached. Try again in a moment.', 'upstream_error');
+  return result.json();
+}
+
+export async function restoreGoogle({ persistent = false, connected = false } = {}) {
+  if (storage('getItem', browserSignedOut, undefined, true) === '1' && !connected) return null;
+  if (persistent) {
+    try { return { ...await renewBrowserGoogle(), renew: renewBrowserGoogle }; } catch (error) {
+      if (error.status !== 'reauthentication_required') throw error;
+      return null;
+    }
+  }
+  let credentials;
+  try { credentials = JSON.parse(storage('getItem', browserPermission)); } catch {}
+  if (typeof credentials?.accessToken === 'string' && credentials.expiresAt > Date.now()) return credentials;
+  storage('removeItem', browserPermission);
+  return null;
+}
+
+export async function signOutGoogle(persistent = false) {
+  storage('setItem', browserSignedOut, '1', true);
+  storage('removeItem', browserPermission);
+  if (persistent && !(await oauthRequest('logout')).ok) {
+    throw new GoogleError('Google Drive sign-out could not be confirmed. Try again when you are online.', 'upstream_error');
+  }
+}
+
 function queryUrl(base, parameters) {
   const url = new URL(base);
   for (const [key, value] of Object.entries(parameters)) if (value != null) url.searchParams.set(key, value);
@@ -76,19 +131,55 @@ const filterProperty = (key, value) => "appProperties has { key='" + key + "' an
 const encoding = encodeURIComponent;
 const isPrivate = file => file?.ownedByMe === true && file.shared === false && file.trashed === false && DRIVE_ID.test(file.id ?? '');
 
-export async function createGoogleDrive(credentials, request = fetch) {
-  async function google(url, method = 'GET', body, signal) {
-    if (Date.now() >= credentials.expiresAt) throw new GoogleError('Your Google session expired. Reconnect to continue.', 'reauthentication_required');
+export async function createGoogleDrive(initial, request = fetch) {
+  let credentials = initial;
+  let refreshing;
+  let accountId;
+  const expired = () => new GoogleError('Your Google session expired. Reconnect to continue.', 'reauthentication_required');
+
+  async function refresh(attempted) {
+    if (attempted !== credentials) return;
+    if (!initial.renew) throw expired();
+    if (!refreshing) {
+      refreshing = (async () => {
+        const next = await initial.renew();
+        if (!next?.accessToken || !(next.expiresAt > Date.now())) throw expired();
+        // Never reuse this client's folder or report IDs after an account change.
+        const identity = await send(next, USER_INFO);
+        if (identity.status === 401 || !identity.ok) throw expired();
+        const profile = await identity.json();
+        if (profile.sub !== accountId || profile.email_verified !== true) throw expired();
+        credentials = next;
+      })().finally(() => { refreshing = null; });
+    }
+    await refreshing;
+  }
+
+  async function send(current, url, method = 'GET', body, signal) {
     let response;
     try {
       response = await request(url, {
         method, redirect: 'error', cache: 'no-store', signal,
-        headers: { Authorization: 'Bearer ' + credentials.accessToken, ...(body ? { 'Content-Type': 'application/json' } : {}) },
+        headers: { Authorization: 'Bearer ' + current.accessToken, ...(body ? { 'Content-Type': 'application/json' } : {}) },
         ...(body ? { body: JSON.stringify(body) } : {}),
       });
     } catch {
       signal?.throwIfAborted();
       throw new GoogleError('Google Drive didn’t confirm the request. Check your connection and reload the month before trying again.', 'upstream_error');
+    }
+    return response;
+  }
+
+  async function google(url, method = 'GET', body, signal) {
+    signal?.throwIfAborted();
+    if (Date.now() >= credentials.expiresAt) await refresh(credentials);
+    signal?.throwIfAborted();
+    const attempted = credentials;
+    let response = await send(attempted, url, method, body, signal);
+    if (response.status === 401 && initial.renew && accountId) {
+      await refresh(attempted);
+      signal?.throwIfAborted();
+      response = await send(credentials, url, method, body, signal);
     }
     const data = await response.json().catch(() => null);
     if (response.ok && data) return data;
@@ -104,6 +195,7 @@ export async function createGoogleDrive(credentials, request = fetch) {
     throw new GoogleError('Google could not confirm this account’s email address. Choose another account.', 'access_denied');
   }
 
+  accountId = info.sub;
   const profile = { id: info.sub, email: info.email };
   let folderId = null;
   const folderFilter = "trashed = false and 'me' in owners and mimeType = '" + FOLDER_TYPE + "' and " + filterProperty('monthwell', FOLDER_PROPERTY.monthwell);
