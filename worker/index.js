@@ -10,8 +10,11 @@ export default {
       ? [javascript, 'export const googleClientId = ' + JSON.stringify(clientId) + ';']
       : Object.hasOwn(assets, pathname) ? assets[pathname] : null;
     if (!asset || !['GET', 'HEAD'].includes(request.method)) return new Response('Not found', { status: 404 });
-    return new Response(request.method === 'HEAD' ? null : asset[1], { headers: {
-      'Content-Type': asset[0],
+    const [mime, content] = asset;
+    const body = request.method === 'HEAD' ? null :
+      mime === 'font/woff2' ? Uint8Array.from(atob(content), character => character.charCodeAt(0)) : content;
+    return new Response(body, { headers: {
+      'Content-Type': mime,
       'Cache-Control': pathname === '/config.js' ? 'no-store' : 'public, no-cache',
       'X-Content-Type-Options': 'nosniff',
       'Referrer-Policy': 'strict-origin-when-cross-origin',
