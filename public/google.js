@@ -138,9 +138,11 @@ export async function createGoogleDrive(credentials, request = fetch) {
     return checkedFolder(await createFile({ name: 'Monthwell', mimeType: FOLDER_TYPE, parents: ['root'], appProperties: FOLDER_PROPERTY }));
   }
 
-  async function listMonths(folder, pageToken) {
+  async function listMonths(folder, pageToken, matchingMonths = []) {
     if (!DRIVE_ID.test(folder)) throw new GoogleError('The Monthwell folder could not be opened.', 'invalid_folder');
-    const page = await list(reportsFilter(folder), 50, pageToken);
+    const months = matchingMonths.filter(value => monthPattern.test(value));
+    const filter = months.length ? ' and (' + months.map(month => filterProperty('month', month)).join(' or ') + ')' : '';
+    const page = await list(reportsFilter(folder) + filter, 50, pageToken);
     return {
       months: (page.files ?? []).filter(isPrivate).map(item => item.appProperties?.month).filter(value => monthPattern.test(value ?? '')),
       next: page.nextPageToken ?? null,
@@ -174,7 +176,7 @@ export async function createGoogleDrive(credentials, request = fetch) {
   }
 
   function readCells(id, title) {
-    const range = "'" + title.replaceAll("'", "''") + "'!A1:F509";
+    const range = "'" + title.replaceAll("'", "''") + "'!A1:H509";
     return google(queryUrl(SHEETS + '/' + encoding(id) + '/values/' + encoding(range), { valueRenderOption: 'UNFORMATTED_VALUE' }));
   }
 

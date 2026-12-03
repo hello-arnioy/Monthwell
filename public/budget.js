@@ -5,6 +5,8 @@ export const categories = {
   Savings: ['Emergency fund', 'Extra debt repayment', 'Savings', 'Investment'],
 };
 
+export const receiptMethods = { bank: 'Bank account', cash: 'Cash in hand', other: 'Other' };
+
 export const currencies = ['BDT', 'USD', 'EUR', 'GBP', 'INR', 'CAD', 'AUD', 'JPY', 'SGD', 'AED'];
 export const monthPattern = /^[1-9][0-9]{3}-(0[1-9]|1[0-2])$/;
 export const defaultPriorities = { essentials: 0, emergency: 'unknown', debt: 'unknown' };
@@ -78,6 +80,9 @@ export function validateMonth(record, month) {
     if (!entry || typeof entry.id !== 'string' || !/^[A-Za-z0-9-]{1,60}$/.test(entry.id) || ids.has(entry.id)) return false;
     ids.add(entry.id);
     if (typeof entry.date !== 'string' || !entry.date.startsWith(month + '-') || !/^\d{4}-\d{2}-\d{2}$/.test(entry.date)) return false;
+    if (entry.receivedAs !== undefined && (entry.type !== 'Income' || !Object.hasOwn(receiptMethods, entry.receivedAs))) return false;
+    if (entry.taxBasisBdt !== undefined && (entry.receivedAs !== 'bank' ||
+        !Number.isSafeInteger(entry.taxBasisBdt) || entry.taxBasisBdt < 0 || entry.taxBasisBdt > 1e10)) return false;
     const date = new Date(entry.date);
     if (isNaN(date.getTime()) || date.toISOString().slice(0, 10) !== entry.date) return false;
     return typeof entry.type === 'string' && Object.hasOwn(categories, entry.type) &&

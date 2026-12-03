@@ -1,10 +1,12 @@
-import { categories, currencies, monthPattern, defaultPriorities, decimalPlaces, minorUnits, validateMonth, summarize, recommend } from '/budget.js';
+import { categories, receiptMethods, currencies, monthPattern, defaultPriorities, decimalPlaces, minorUnits, validateMonth, summarize, recommend } from '/budget.js';
 import { googleClientId } from '/config.js';
 import { authorizeGoogle, createGoogleDrive, loadGoogleProvider } from '/google.js';
 import { loadReport, saveReport } from '/ledger.js';
+import { bangladeshIncomeYear, defaultTaxProfile, estimateBangladeshTax, summarizeBankIncome, taxpayerCategories } from '/tax.js';
 
 const $ = id => document.getElementById(id);
 const icons = {
+  calculator: '<rect x="5" y="3" width="14" height="18" rx="2"/><path d="M8 7h8m-8 4h2m4 0h2m-8 4h2m4 0h2m-8 3h2m4 0h2"/>',
   brand: '<path d="M3.5 16.5v-5l4.2-4.2 4.3 4.2 4.3-4.2 4.2 4.2v5M7.7 7.3v9.2m8.6-9.2v9.2"/>',
   grid: '<rect x="3.5" y="3.5" width="7" height="7" rx="1"/><rect x="13.5" y="3.5" width="7" height="7" rx="1"/><rect x="3.5" y="13.5" width="7" height="7" rx="1"/><rect x="13.5" y="13.5" width="7" height="7" rx="1"/>',
   activity: '<path d="M4 7h16M4 12h16M4 17h10"/>',
@@ -43,7 +45,7 @@ function node(tag, label, className) {
   return element;
 }
 
-const freshState = () => ({ started: false, currency: 'BDT', folder: null, months: {} });
+const freshState = () => ({ started: false, currency: 'BDT', folder: null, months: {}, taxProfiles: {} });
 let state = freshState();
 let driveClient = null;
 let googleProvider = null;
@@ -61,6 +63,7 @@ let driveBusy = false;
 let remoteMonths = [];
 let remoteToken = null;
 let statusTimer;
+let taxHistory;
 
 function announce(message, clear = true) {
   const status = $('mainStatus');
@@ -100,6 +103,7 @@ function demoRecord() {
     month, currency: 'BDT', priorities: { essentials: 4150000, emergency: 'ready', debt: 'no' },
     entries: sample.map(([day, name, type, category, value]) => ({
       id: 'sample-' + day, date: month + '-' + String(day).padStart(2, '0'), name, type, category, amount: value * 100,
+      ...(type === 'Income' ? { receivedAs: 'bank' } : {}),
     })),
   };
 }
@@ -224,6 +228,7 @@ function renderEntries(record) {
     detail.append(title);
     const tag = node('td');
     tag.append(node('span', entry.category, 'chip ' + tint));
+    if (entry.type === 'Income') tag.append(node('small', receiptMethods[entry.receivedAs] ?? 'Unclassified', 'receipt-tag'));
     const amount = node('td', (entry.type === 'Income' ? '+' : '−') + money(entry.amount, record.currency), 'right' + (entry.type === 'Income' ? ' inflow' : ''));
     const action = node('td');
     if (state.started) {
@@ -255,13 +260,15 @@ function render() {
   displayMonthName();
   $('demoBanner').hidden = state.started;
   $('overview').hidden = view !== 'overview';
-  $('analysis').hidden = view === 'activity';
+  $('analysis').hidden = view === 'activity' || view === 'tax';
   $('distribution').hidden = view === 'plan';
   $('analysis').style.gridTemplateColumns = view === 'plan' ? 'minmax(0, 1fr)' : '';
-  $('activity').hidden = view === 'plan';
+  $('activity').hidden = view === 'plan' || view === 'tax';
+  $('taxView').hidden = view !== 'tax';
   renderTotals(record, totals);
   renderPlan(record, totals);
   renderEntries(record);
+  if (view === 'tax') renderTax();
   renderDriveLabel();
 }
 
@@ -269,6 +276,7 @@ const views = {
   overview: ['Overview', 'Monthly overview', 'Track your cash flow and give every part of your income a purpose.'],
   activity: ['Transactions', 'Transactions', 'Review and edit income, expenses, savings, and investments.'],
   plan: ['Budget plan', 'Budget plan', 'See what your income can cover and how much you can set aside.'],
+  tax: ['Bangladesh tax', 'Bangladesh tax', 'Estimate annual income tax from recorded bank deposits.'],
 };
 
 function setView(next) {
@@ -285,6 +293,7 @@ function setView(next) {
     else button.removeAttribute('aria-current');
   }
   render();
+  if (view === 'tax') void loadTaxHistory();
   window.scrollTo({ top: 0, behavior: 'instant' });
 }
 
@@ -299,7 +308,8 @@ async function selectMonth(value) {
   $('filter').value = 'all';
   announce('');
   render();
-  if (driveClient && !state.months[value]?.dirty) await restoreMonth(value);
+  if (view === 'tax') await loadTaxHistory();
+  else if (driveClient && !state.months[value]?.dirty) await restoreMonth(value);
 }
 
 function stepMonth(offset) {
@@ -364,7 +374,173 @@ $('chooseMonth').addEventListener('click', () => {
 });
 $('moreMonths').addEventListener('click', () => { void loadHistory(true); });
 
+const taxForm = $('taxForm');
+$('taxCategory').replaceChildren(...Object.entries(taxpayerCategories).map(([key, label]) => new Option(label, key)));
+taxForm.addEventListener('submit', event => event.preventDefault());
+taxForm.addEventListener('change', () => {
+  const period = bangladeshIncomeYear(month);
+  const { category, dependents, newTaxpayer } = taxForm.elements;
+  if (!taxForm.checkValidity()) {
+    taxForm.reportValidity();
+    return;
+  }
+  state.taxProfiles[period.start] = { category: category.value, dependents: Number(dependents.value), newTaxpayer: newTaxpayer.checked };
+  renderTax();
+});
+
+function taxDetail(label, value) {
+  const row = node('div');
+  row.append(node('dt', label), node('dd', value));
+  return row;
+}
+
+function renderTax() {
+  const period = bangladeshIncomeYear(month);
+  const history = taxHistory?.client === driveClient && taxHistory?.start === period.start ? taxHistory : null;
+  const profile = state.taxProfiles[period.start] ?? defaultTaxProfile;
+  taxForm.elements.category.value = profile.category;
+  taxForm.elements.dependents.value = profile.dependents;
+  taxForm.elements.newTaxpayer.checked = profile.newTaxpayer;
+  $('taxPeriod').textContent = 'July ' + period.start + ' – June ' + (period.start + 1) + ' · Assessment ' + period.assessment + '–' + String(period.assessment + 1).slice(-2);
+  const records = state.started ? { ...history?.records } : { [month]: demoRecord() };
+  for (const [key, item] of Object.entries(state.months)) records[key] = item.record;
+  const months = period.months.filter(key => records[key]);
+  const summaries = months.map(key => [key, summarizeBankIncome(records[key], state.started ? today : null)]);
+  const sum = field => summaries.reduce((total, [, row]) => total + row[field], 0);
+  const basis = { salary: sum('salary'), ordinary: sum('ordinary') };
+  const estimate = estimateBangladeshTax(basis, period.assessment, profile);
+  const bdt = value => money(value, 'BDT');
+  const bankIncome = basis.salary + basis.ordinary;
+  $('taxTotal').textContent = bankIncome && estimate ? bdt(estimate.tax) : '—';
+  $('taxBasisTotal').textContent = bdt(bankIncome);
+  $('taxSalaryExemption').textContent = estimate ? bdt(estimate.salaryExemption) : '—';
+  $('taxTaxable').textContent = estimate ? bdt(estimate.taxable) : '—';
+  $('taxThreshold').textContent = estimate ? bdt(estimate.threshold) : '—';
+  const coverage = [
+    !period.supported ? 'Rates are available for assessment years 2026–27 through 2030–31.' : '',
+    !state.started ? 'Sample data.' : '',
+    history?.loading ? 'Loading saved reports from Drive…' : history?.message ?? '',
+    bankIncome ? months.length + ' of 12 months have records.' : 'Add or classify bank income to calculate an estimate.',
+  ];
+  $('taxCoverage').textContent = coverage.filter(Boolean).join(' ');
+  const excluded = [
+    sum('cash') ? sum('cash') + ' cash ' + (sum('cash') === 1 ? 'entry excluded' : 'entries excluded') : '',
+    sum('unclassified') ? sum('unclassified') + ' unclassified ' + (sum('unclassified') === 1 ? 'income entry' : 'income entries') : '',
+    sum('noBdt') ? sum('noBdt') + ' bank ' + (sum('noBdt') === 1 ? 'entry needs' : 'entries need') + ' a BDT amount' : '',
+  ].filter(Boolean);
+  $('taxExcluded').textContent = excluded.join(' · ');
+  $('taxExcluded').hidden = !excluded.length;
+  $('taxInputNote').textContent = 'Deposited amounts are used where a tax amount is blank. Add gross eligible pay from your payslip when tax or deductions were taken out.';
+  $('taxInputNote').hidden = !sum('usedDeposit');
+  $('refreshTax').hidden = !driveClient || !period.supported;
+  $('refreshTax').disabled = Boolean(history?.loading || reconnect);
+  $('taxMonths').replaceChildren(...summaries.map(([key, data]) => {
+    const row = node('div', null, 'tax-month');
+    const detail = node('div', bdt(data.salary + data.ordinary) + ' in bank income used');
+    if (data.unclassified || data.noBdt) detail.append(node('small', 'Some income needs review', 'tax-month-incomplete'));
+    const review = node('button', 'Review income', 'text-button');
+    review.type = 'button';
+    review.setAttribute('aria-label', 'Review income for ' + monthLabel(key));
+    review.addEventListener('click', () => {
+      setView('activity');
+      void selectMonth(key);
+      $('filter').value = 'Income';
+      renderEntries(current());
+    });
+    row.append(node('strong', monthLabel(key)), detail, review);
+    return row;
+  }));
+  if (!summaries.length) $('taxMonths').append(node('p', 'No monthly records in this income year yet.', 'field-note'));
+  $('taxBandDetails').hidden = !bankIncome || !estimate;
+  if (estimate) {
+    const lines = estimate.bands.map(band => taxDetail(bdt(band.amount) + ' at ' + band.rate + '%', bdt(band.tax)));
+    if (estimate.minimum > estimate.slabTax) lines.push(taxDetail('Minimum tax applied', bdt(estimate.minimum)));
+    else if (!lines.length) lines.push(taxDetail('Income within tax-free threshold', bdt(0)));
+    $('taxBands').replaceChildren(...lines);
+  }
+}
+
+async function loadTaxHistory(refresh = false) {
+  const client = driveClient;
+  const period = bangladeshIncomeYear(month);
+  if (!client || reconnect || !period.supported) return;
+  const prior = taxHistory;
+  if (prior?.client === client && prior.start === period.start && (!refresh || prior.loading)) return;
+  const history = { client, start: period.start, records: prior?.client === client && prior.start === period.start ? { ...prior.records } : {}, loading: true };
+  taxHistory = history;
+  renderTax();
+  try {
+    const folder = await client.getFolder();
+    if (!folder || taxHistory !== history) return;
+    let token = null;
+    const keys = new Set();
+    do {
+      const result = await client.listMonths(folder.id, token, period.months);
+      for (const key of result.months) if (period.months.includes(key)) keys.add(key);
+      token = result.next;
+    } while (token && taxHistory === history);
+    const saved = [...keys];
+    const localVersions = { ...state.months };
+    history.records = {};
+    let failures = 0;
+    for (let index = 0; index < saved.length && taxHistory === history; index += 4) {
+      const batch = saved.slice(index, index + 4);
+      const results = await Promise.allSettled(batch.map(key => loadReport(client, folder, key)));
+      if (taxHistory !== history || driveClient !== client) return;
+      for (const [i, result] of results.entries()) {
+        const key = batch[i];
+        const local = localVersions[key];
+        if (result.status === 'fulfilled' && result.value.record) {
+          const { record, revision, url } = result.value;
+          history.records[key] = record;
+          if (local && !local.dirty && state.months[key] === local) state.months[key] = { record, revision, url, dirty: false };
+        } else {
+          failures++;
+          if (result.reason?.status === 'reauthentication_required') reconnect = true;
+        }
+      }
+    }
+    if (failures) history.message = 'Some saved reports could not be loaded. The estimate may be incomplete.';
+    if (refresh) {
+      for (const key of period.months) {
+        const local = localVersions[key];
+        if (local && !local.dirty && !keys.has(key) && state.months[key] === local) delete state.months[key];
+      }
+    }
+  } catch (error) {
+    if (taxHistory !== history) return;
+    if (error.status === 'reauthentication_required') reconnect = true;
+    history.message = 'Drive history unavailable. The estimate uses records open in this session.';
+  } finally {
+    history.loading = false;
+    if (taxHistory === history && view === 'tax') {
+      renderTax();
+      renderDriveLabel();
+    }
+  }
+}
+
+$('refreshTax').addEventListener('click', () => { void loadTaxHistory(true); });
+
 const entryForm = $('entryForm');
+function updateReceiptFields() {
+  const { type, category, receivedAs, taxBasisBdt } = entryForm.elements;
+  const income = type.value === 'Income';
+  const bank = income && receivedAs.value === 'bank';
+  $('incomeReceipt').hidden = !income;
+  receivedAs.disabled = !income;
+  receivedAs.required = income;
+  $('bankTaxFields').hidden = !bank;
+  taxBasisBdt.disabled = !bank;
+  const needsConversion = current().currency !== 'BDT';
+  const basis = category.value === 'Salary'
+    ? 'Use gross eligible pay from your payslip, before the employment exemption and withholding.'
+    : 'Use income taxable at ordinary rates after allowable expenses. Enter 0 for unrelated deposits or income outside this estimate.';
+  $('bankTaxHelp').textContent = 'Use the date it reached your bank. ' + basis + (needsConversion
+    ? ' Enter the BDT amount to include a foreign-currency deposit.'
+    : ' Leave blank to estimate from the deposited amount.');
+}
+
 function fillCategories(type, selected) {
   entryForm.elements.category.replaceChildren(...categories[type].map(category => new Option(category, category)));
   if (selected) entryForm.elements.category.value = selected;
@@ -374,6 +550,7 @@ function fillCategories(type, selected) {
     Wants: 'Use this for flexible, nonessential spending.',
     Savings: 'Log savings, extra debt payments, or investing contributions.',
   }[type];
+  updateReceiptFields();
 }
 
 function openEntry(entry) {
@@ -391,9 +568,11 @@ function openEntry(entry) {
   $('deleteEntry').hidden = !entry;
   $('deleteEntry').textContent = 'Delete';
   $('entryError').hidden = true;
-  const { name, type, category, date, amount } = entryForm.elements;
+  const { name, type, receivedAs, taxBasisBdt, date, amount } = entryForm.elements;
   name.value = entry?.name ?? '';
   type.value = entry?.type ?? 'Income';
+  receivedAs.value = entry?.receivedAs ?? '';
+  taxBasisBdt.value = entry?.taxBasisBdt === undefined ? '' : (entry.taxBasisBdt / 100).toFixed(2);
   fillCategories(type.value, entry?.category);
   date.min = month + '-01';
   const [year, number] = month.split('-').map(Number);
@@ -406,6 +585,8 @@ function openEntry(entry) {
 }
 
 entryForm.elements.type.addEventListener('change', event => fillCategories(event.target.value));
+entryForm.elements.category.addEventListener('change', updateReceiptFields);
+entryForm.elements.receivedAs.addEventListener('change', updateReceiptFields);
 $('topAdd').addEventListener('click', () => openEntry());
 $('emptyAdd').addEventListener('click', () => openEntry());
 $('start').addEventListener('click', () => openEntry());
@@ -415,6 +596,16 @@ entryForm.addEventListener('submit', event => {
   const record = current();
   const entry = { id: editing ?? crypto.randomUUID(), date: fields.get('date'), name: fields.get('name').trim(),
     type: fields.get('type'), category: fields.get('category'), amount: minorUnits(fields.get('amount'), record.currency) };
+  if (entry.type === 'Income' && fields.get('receivedAs')) entry.receivedAs = fields.get('receivedAs');
+  const taxInput = fields.get('taxBasisBdt')?.trim();
+  if (entry.receivedAs === 'bank' && taxInput) {
+    entry.taxBasisBdt = minorUnits(taxInput, 'BDT');
+    if (Number.isNaN(entry.taxBasisBdt)) {
+      $('entryError').textContent = 'Enter a valid tax amount in BDT, or leave it blank.';
+      $('entryError').hidden = false;
+      return;
+    }
+  }
   const entries = editing ? record.entries.map(item => item.id === editing ? entry : item) : [...record.entries, entry];
   const updated = { ...record, entries };
   if (!validateMonth(updated, month)) {
@@ -495,8 +686,9 @@ $('export').addEventListener('click', () => {
   const safeText = text => /^[\s]*[=+@-]/.test(text) ? "'" + text : text;
   const precision = decimalPlaces(record.currency);
   const rows = [
-    ['Date', 'Description', 'Type', 'Category', 'Amount', 'Currency'],
-    ...record.entries.map(e => [e.date, safeText(e.name), e.type, e.category, (e.amount / 10 ** precision).toFixed(precision), record.currency]),
+    ['Date', 'Description', 'Type', 'Category', 'Amount', 'Currency', 'Received as', 'Tax basis (BDT)'],
+    ...record.entries.map(e => [e.date, safeText(e.name), e.type, e.category, (e.amount / 10 ** precision).toFixed(precision), record.currency, receiptMethods[e.receivedAs] ?? '',
+      e.taxBasisBdt === undefined ? '' : (e.taxBasisBdt / 100).toFixed(2)]),
   ].map(row => row.map(quote).join(','));
   const url = URL.createObjectURL(new Blob(['\uFEFF' + rows.join('\r\n')], { type: 'text/csv;charset=utf-8' }));
   const download = node('a');
@@ -605,6 +797,7 @@ $('driveConnect').addEventListener('click', async () => {
       remoteToken = null;
     }
     driveClient = next;
+    taxHistory = null;
     reconnect = false;
     state.started = true;
     announce('');
@@ -629,6 +822,7 @@ $('signOut').addEventListener('click', () => {
   if (!driveClient || driveBusy || accountBusy) return;
   if (hasDrafts() && !window.confirm('Sign out and discard this account’s unsaved changes?')) return;
   driveClient = null;
+  taxHistory = null;
   reconnect = false;
   state = freshState();
   remoteMonths = [];

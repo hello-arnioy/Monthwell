@@ -1,7 +1,8 @@
 import { decimalPlaces, validateMonth, summarize, recommend } from './budget.js';
 
 const PREFIX = 'Monthwell · ';
-const MARKER = 'Monthwell monthly ledger v1';
+const MARKER = 'Monthwell monthly ledger v2';
+const LEGACY_MARKER = 'Monthwell monthly ledger v1';
 const DRIVE_ID = /^[A-Za-z0-9_-]{3,160}$/;
 const urlFor = id => 'https://docs.google.com/spreadsheets/d/' + id + '/edit';
 
@@ -18,15 +19,18 @@ async function readMonth(drive, id, month) {
   const values = data.values;
   if ((values == null && typeof data.range !== 'string') || (values != null && !Array.isArray(values))) throw new LedgerError('The monthly spreadsheet returned unreadable rows.');
   if (!values?.length) return { ...sheet, record: null, revision: null, rows: 0 };
-  if (values[0]?.[0] !== MARKER) throw new LedgerError('This report’s first row was changed. Open the spreadsheet to review it.');
-  const [, savedMonth, currency, revision] = values[0];
+  const [marker, savedMonth, currency, revision] = values[0];
+  if (marker !== MARKER && marker !== LEGACY_MARKER) throw new LedgerError('This report’s first row was changed. Open the spreadsheet to review it.');
   const [, essentials, emergency, debt] = values[1] ?? [];
   const record = { month: savedMonth, currency, priorities: { essentials: Number(essentials), emergency, debt }, entries: [] };
   for (const row of values.slice(8)) {
     if (!row.some(cell => cell !== '' && cell != null)) continue;
-    const [date, name, type, category, amount, entryId] = row;
+    const [date, name, type, category, amount, entryId, receivedAs, taxBasis] = row;
     const minor = Math.round(Number(amount) * 10 ** decimalPlaces(currency));
-    record.entries.push({ id: entryId, date, name, type, category, amount: minor });
+    const entry = { id: entryId, date, name, type, category, amount: minor };
+    if (marker === MARKER && receivedAs) entry.receivedAs = receivedAs;
+    if (marker === MARKER && taxBasis !== '' && taxBasis != null) entry.taxBasisBdt = Math.round(Number(taxBasis) * 100);
+    record.entries.push(entry);
   }
   if (!validateMonth(record, month) || typeof revision !== 'string') {
     throw new LedgerError('The monthly sheet was changed and its rows could not be read. Review the spreadsheet before saving.');
@@ -46,8 +50,9 @@ function sheetRows(record, revision) {
     [amount(totals.income), amount(totals.expenses), amount(totals.savings), amount(totals.balance), amount(plan.investment)],
     ['Suggested rule', plan.percentages.join(' / '), plan.title],
     [],
-    ['Date', 'Description', 'Type', 'Category', 'Amount', 'Entry ID'],
-    ...record.entries.map(e => [e.date, e.name, e.type, e.category, amount(e.amount), e.id]),
+    ['Date', 'Description', 'Type', 'Category', 'Amount', 'Entry ID', 'Received as', 'Tax basis (BDT)'],
+    ...record.entries.map(e => [e.date, e.name, e.type, e.category, amount(e.amount), e.id,
+      e.receivedAs ?? '', e.taxBasisBdt === undefined ? '' : e.taxBasisBdt / 100]),
   ];
 }
 
@@ -56,19 +61,20 @@ function writeRequests(sheet, rows, currency) {
   const range = (startRowIndex, endRowIndex, startColumnIndex, endColumnIndex) => ({ sheetId: sheet.sheetId, startRowIndex, endRowIndex, startColumnIndex, endColumnIndex });
   const dark = { red: 0.08, green: 0.20, blue: 0.15 };
   const white = { red: 1, green: 1, blue: 1 };
-  const header = row => ({ repeatCell: { range: range(row, row + 1, 0, 6), cell: { userEnteredFormat: { backgroundColor: dark, textFormat: { bold: true, foregroundColor: white } } }, fields: 'userEnteredFormat(backgroundColor,textFormat)' } });
+  const header = row => ({ repeatCell: { range: range(row, row + 1, 0, 8), cell: { userEnteredFormat: { backgroundColor: dark, textFormat: { bold: true, foregroundColor: white } } }, fields: 'userEnteredFormat(backgroundColor,textFormat)' } });
   const width = (startIndex, endIndex, pixelSize) => ({ updateDimensionProperties: { range: { sheetId: sheet.sheetId, dimension: 'COLUMNS', startIndex, endIndex }, properties: { pixelSize }, fields: 'pixelSize' } });
-  const monetary = target => ({ repeatCell: { range: target, cell: { userEnteredFormat: { numberFormat: { type: 'NUMBER', pattern: decimalPlaces(currency) ? '#,##0.00' : '#,##0' } } }, fields: 'userEnteredFormat.numberFormat' } });
+  const monetary = (target, formatCurrency = currency) => ({ repeatCell: { range: target, cell: { userEnteredFormat: { numberFormat: { type: 'NUMBER', pattern: decimalPlaces(formatCurrency) ? '#,##0.00' : '#,##0' } } }, fields: 'userEnteredFormat.numberFormat' } });
   return [
     { updateCells: {
-      range: range(0, Math.max(rows.length, sheet.rows), 0, 6),
+      range: range(0, Math.max(rows.length, sheet.rows), 0, 8),
       rows: rows.map(row => ({ values: row.map(cell) })),
       fields: 'userEnteredValue',
     }},
     header(0), header(3), header(7),
-    width(0, 1, 220), width(1, 2, 250), width(2, 6, 145),
+    width(0, 1, 220), width(1, 2, 250), width(2, 8, 145),
     monetary(range(4, 5, 0, 5)),
     monetary(range(8, Math.max(9, rows.length), 4, 5)),
+    monetary(range(8, Math.max(9, rows.length), 7, 8), 'BDT'),
   ];
 }
 
@@ -90,7 +96,11 @@ export async function saveReport(drive, record, baseRevision) {
   if (!validateMonth(record, month)) throw new LedgerError('Review your entries and try saving again.');
   const normalized = { month, currency, priorities: {
     essentials: priorities.essentials, emergency: priorities.emergency, debt: priorities.debt,
-  }, entries: record.entries.map(({ id, date, name, type, category, amount }) => ({ id, date, name, type, category, amount })) };
+  }, entries: record.entries.map(({ id, date, name, type, category, amount, receivedAs, taxBasisBdt }) => ({
+    id, date, name, type, category, amount,
+    ...(receivedAs === undefined ? {} : { receivedAs }),
+    ...(taxBasisBdt === undefined ? {} : { taxBasisBdt }),
+  })) };
   const revision = await recordRevision(normalized);
   const save = async () => {
     const folder = await drive.getFolder(true);

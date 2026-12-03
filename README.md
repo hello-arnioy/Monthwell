@@ -4,6 +4,10 @@ Open the app and choose **Connect Google**. Choose a Google account and grant ac
 
 Budget calculations use take-home income, essential spending, discretionary spending, emergency savings and high-interest debt. The initial currency is BDT. Change it in **Budget inputs** before entering transactions.
 
+## Bangladesh tax estimate
+
+Choose **Bank account** or **Cash in hand** when recording income. The **Bangladesh tax** view totals bank income across the July–June income year using the Finance Act 2026 individual slabs for assessment years 2026–27 through 2030–31. Use the optional BDT tax amount for gross eligible salary, foreign-currency receipts or an adjusted ordinary taxable amount. Cash and older unclassified entries are excluded from this estimate. Cash income can still be taxable under Bangladesh law. Monthly Sheets keep the receipt method and BDT tax amount.
+
 ## Google setup
 
 In a Google Cloud project, enable **Google Drive API** and **Google Sheets API**. Set up the Google Auth Platform consent screen for an external audience. The app requests only `openid`, `email` and `https://www.googleapis.com/auth/drive.file`. Create a **Web application** OAuth client and add the public site origin under **Authorized JavaScript origins**. The app uses Google’s browser token flow, so it requires neither a redirect URI nor a client secret.

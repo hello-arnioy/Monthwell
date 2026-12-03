@@ -18,6 +18,7 @@
       <button class="nav-item selected" type="button" data-view="overview" aria-current="page"><span data-icon="grid"></span> Overview</button>
       <button class="nav-item" type="button" data-view="activity"><span data-icon="activity"></span> Transactions</button>
       <button class="nav-item" type="button" data-view="plan"><span data-icon="pie"></span> Budget plan</button>
+      <button class="nav-item" type="button" data-view="tax"><span data-icon="calculator"></span> Bangladesh tax</button>
     </nav>
   </div>
   <div class="rail-bottom">
@@ -76,6 +77,40 @@
       </article>
     </section>
 
+    <section id="taxView" aria-label="Bangladesh income tax estimate" hidden>
+      <div class="tax-grid">
+        <article class="panel tax-main">
+          <div class="panel-top"><div><h2>Estimated income tax</h2><p id="taxPeriod"></p></div><span class="panel-icon" data-icon="calculator"></span></div>
+          <strong id="taxTotal" class="tax-amount" aria-live="polite"></strong>
+          <p id="taxCoverage" class="field-note" role="status"></p>
+          <dl class="tax-figures">
+            <div><dt>Bank income used</dt><dd id="taxBasisTotal"></dd></div>
+            <div><dt>Employment exemption</dt><dd id="taxSalaryExemption"></dd></div>
+            <div><dt>Taxable bank income</dt><dd id="taxTaxable"></dd></div>
+            <div><dt>Tax-free threshold</dt><dd id="taxThreshold"></dd></div>
+          </dl>
+          <p id="taxExcluded" class="field-note" hidden></p>
+          <p id="taxInputNote" class="field-note" hidden></p>
+        </article>
+        <article class="panel tax-settings">
+          <div class="panel-top"><div><h2>Taxpayer details</h2><p>Choose the category that applies to this assessment year.</p></div></div>
+          <form id="taxForm" class="tax-form">
+            <label>Taxpayer category<select name="category" id="taxCategory"></select></label>
+            <label>Eligible dependents with disabilities<input name="dependents" type="number" min="0" max="99" step="1" inputmode="numeric" value="0"></label>
+            <p class="field-note">If both parents file, only one can claim the extra threshold.</p>
+            <label class="tax-check"><input name="newTaxpayer" type="checkbox"> New taxpayer for this assessment year</label>
+          </form>
+          <p class="field-note">This estimate covers ordinary individual income tax before withholding credits, rebates, surcharges, or special rates. Cash income may still be taxable and belong on your return.</p>
+          <p class="field-note"><a href="https://bdlaws.minlaw.gov.bd/upload/act/2026-08-17-10-27-29-%E0%A6%A4%E0%A6%AB%E0%A6%B8%E0%A6%BF%E0%A6%B2_Act-No-96.pdf#page=2" target="_blank" rel="noopener">Finance Act 2026 · Schedule 2</a> · <a href="https://nbr.gov.bd/publications/income-tax/eng" target="_blank" rel="noopener">NBR income tax guidance</a></p>
+        </article>
+      </div>
+      <article class="panel tax-breakdown">
+        <div class="panel-top"><div><h2>Income by month</h2><p>Open a month to review which deposits count.</p></div><button id="refreshTax" class="button light" type="button" hidden>Refresh from Drive</button></div>
+        <div id="taxMonths" class="tax-months"></div>
+        <details id="taxBandDetails" class="tax-details" hidden><summary>How the tax was calculated</summary><dl id="taxBands" class="tax-figures"></dl></details>
+      </article>
+    </section>
+
     <section class="panel transactions" id="activity" aria-label="Transactions">
       <div class="panel-top"><div><h2 id="activityTitle">Recent transactions</h2><p id="entryCount"></p></div><div class="table-controls"><label class="sr-only" for="filter">Filter transactions</label><select id="filter"><option value="all">All types</option><option>Income</option><option>Needs</option><option>Wants</option><option>Savings</option></select><button class="button light" id="export" type="button" title="Download all entries for the selected month as CSV" aria-label="Export transactions as CSV"><span data-icon="download"></span> Export</button></div></div>
       <div class="table-wrap"><table><thead><tr><th scope="col">Transaction</th><th scope="col">Date</th><th scope="col">Category</th><th scope="col" class="right">Amount</th><th scope="col"><span class="sr-only">Actions</span></th></tr></thead><tbody id="tableBody"></tbody></table></div>
@@ -93,6 +128,13 @@
     <label>Description<input name="name" required maxlength="100" placeholder="e.g. Monthly salary"></label>
     <div class="fields-grid"><label>Type<select name="type"><option>Income</option><option>Needs</option><option>Wants</option><option>Savings</option></select></label><label>Category<select name="category"></select></label></div>
     <div class="fields-grid"><label id="amountLabel">Amount<input name="amount" type="text" inputmode="decimal" required placeholder="0.00" maxlength="15"></label><label>Date<input name="date" type="date" required></label></div>
+    <div id="incomeReceipt" class="receipt-fields" hidden>
+      <label>Received as<select name="receivedAs"><option value="">Choose where you received it</option><option value="bank">Bank account</option><option value="cash">Cash in hand</option><option value="other">Other</option></select></label>
+      <div id="bankTaxFields" class="receipt-fields" hidden>
+        <label>Amount for Bangladesh tax (BDT)<input name="taxBasisBdt" type="text" inputmode="decimal" maxlength="15" aria-describedby="bankTaxHelp"></label>
+        <p class="field-note" id="bankTaxHelp"></p>
+      </div>
+    </div>
     <p class="field-note" id="entryHelp">Enter income after taxes and paycheck deductions.</p>
     <div class="dialog-error" id="entryError" role="alert" hidden></div>
   </div>
