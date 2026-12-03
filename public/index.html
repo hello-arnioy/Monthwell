@@ -17,6 +17,7 @@
     <nav class="navigation" aria-label="Workspace">
       <button class="nav-item selected" type="button" data-view="overview" aria-current="page"><span data-icon="grid"></span> Overview</button>
       <button class="nav-item" type="button" data-view="activity"><span data-icon="activity"></span> Transactions</button>
+      <button class="nav-item" type="button" data-view="bills"><span data-icon="bill"></span> Bills</button>
       <button class="nav-item" type="button" data-view="history"><span data-icon="calendar"></span> All months</button>
       <button class="nav-item" type="button" data-view="plan"><span data-icon="pie"></span> Budget plan</button>
       <button class="nav-item" type="button" data-view="tax"><span data-icon="calculator"></span> Bangladesh tax</button>
@@ -54,6 +55,12 @@
     <div id="mainStatus" role="status" hidden></div>
     <p id="monthSyncNotice" class="history-notice" role="status" hidden></p>
 
+    <section id="billReminders" class="bill-reminders" aria-labelledby="billReminderTitle" hidden>
+      <span class="bill-reminder-icon" data-icon="bell"></span>
+      <div><h2 id="billReminderTitle">Bill reminders</h2><ul id="billReminderItems"></ul></div>
+      <button id="viewBills" class="button light" type="button">View bills</button>
+    </section>
+
     <section id="overview" aria-label="Monthly totals" class="metrics">
       <article class="metric"><span class="metric-icon income" data-icon="downLeft"></span><span class="metric-label">Take-home income</span><strong id="totalIncome"></strong><small id="incomeFoot"></small></article>
       <article class="metric"><span class="metric-icon expense" data-icon="upRight"></span><span class="metric-label">Expenses</span><strong id="totalExpenses"></strong><small id="expenseFoot"></small></article>
@@ -89,6 +96,20 @@
       <p id="reportsNotice" class="history-notice" role="status" hidden></p>
       <div class="table-wrap" id="reportsTable" hidden><table><thead><tr><th scope="col">Month</th><th scope="col" class="right">Income</th><th scope="col" class="right">Expenses</th><th scope="col" class="right">Saved &amp; invested</th></tr></thead><tbody id="reportsBody"></tbody></table></div>
       <div id="reportsEmpty" class="empty-state" hidden><span data-icon="calendar"></span><strong>No saved months yet</strong><small>Record your income or expenses, then use Save month to keep a report in Drive.</small><button type="button" class="button light" id="reportsAdd"><span data-icon="plus"></span> Add transaction</button></div>
+    </section>
+
+    <section class="panel bills-panel" id="billsView" aria-labelledby="billsHeading" hidden>
+      <div class="panel-top">
+        <div><h2 id="billsHeading">Monthly bills</h2><p id="billsSummary" role="status"></p></div>
+        <div class="bill-controls">
+          <button class="button light" id="refreshBills" type="button" hidden>Refresh</button>
+          <button class="button primary" id="addBill" type="button"><span data-icon="plus"></span> Add bill</button>
+        </div>
+      </div>
+      <p class="history-notice" id="billsNotice" role="status" hidden></p>
+      <ul class="bill-list" id="billRows" aria-label="Bills this month"></ul>
+      <div id="billsEmpty" class="empty-state" hidden><span data-icon="bill"></span><strong>No bills this month</strong><small>Add rent, utilities, or another monthly expense once and it will appear each month.</small></div>
+      <p id="billListNote" class="field-note" hidden></p>
     </section>
 
     <section id="taxView" aria-label="Bangladesh income tax estimate" hidden>
@@ -148,9 +169,32 @@
       <p class="field-note" id="bankTaxHelp"></p>
     </div>
     <p class="field-note" id="entryHelp">Enter income after taxes and paycheck deductions.</p>
+    <p class="field-note" id="billPaymentNote" hidden></p>
     <div class="dialog-error" id="entryError" role="alert" hidden></div>
   </div>
   <div class="dialog-actions"><button type="button" id="deleteEntry" class="button danger" hidden>Delete</button><button type="button" class="button light close-dialog">Cancel</button><button type="submit" class="button primary">Save transaction</button></div>
+</form>
+</dialog>
+
+<dialog id="billDialog" aria-labelledby="billTitle">
+<form id="billForm">
+  <div class="dialog-top"><div><h2 id="billTitle">Add bill</h2><p id="billStart"></p></div><button type="button" class="icon-button close-dialog" aria-label="Close" data-icon="x"></button></div>
+  <div class="dialog-fields">
+    <label>Bill name<input name="name" required maxlength="100" placeholder="e.g. Rent"></label>
+    <div class="fields-grid"><label>Monthly amount<input name="amount" type="text" inputmode="decimal" required placeholder="0.00" maxlength="15"></label><label>Currency<select name="currency" id="billCurrency"></select></label></div>
+    <div class="fields-grid"><label>Type<select name="type"><option>Needs</option><option>Wants</option></select></label><label>Category<select name="category"></select></label></div>
+    <div class="fields-grid"><label>Source<select name="source" required><option value="">Choose a source</option><option value="cash">Cash</option><option value="bank">Bank account</option></select></label><label>Due day each month<select name="day" id="billDay" aria-describedby="billDayNote"></select></label></div>
+    <p id="billDayNote" class="field-note">Shorter months use the last day.</p>
+    <label>Remind me<select name="remindDays"><option value="">Off</option><option value="0">On the due date</option><option value="1">1 day before</option><option value="3" selected>3 days before</option><option value="7">7 days before</option><option value="14">14 days before</option></select></label>
+    <div id="billCalendarHelp" class="bill-calendar-help" hidden>
+      <button type="button" class="text-button" id="downloadBillReminder"><span data-icon="download"></span> Download calendar reminder</button>
+      <p class="field-note">Import the file into your calendar for reminders outside Monthwell. Manage notifications and future changes in your calendar.</p>
+    </div>
+    <p class="field-note" id="billDeleteNote" hidden>Remove this bill from this month and future months. Recorded payments and earlier months stay in your reports.</p>
+    <div class="dialog-error" id="billError" role="alert" hidden></div>
+    <p class="field-note" id="billSaving" role="status" hidden>Saving to Google Drive…</p>
+  </div>
+  <div class="dialog-actions"><button type="button" id="deleteBill" class="button danger" hidden>Delete bill</button><button type="button" class="button light close-dialog">Cancel</button><button type="submit" class="button primary">Save bill</button></div>
 </form>
 </dialog>
 

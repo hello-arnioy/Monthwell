@@ -55,8 +55,16 @@ function sheetRows(record, revision) {
   ];
 }
 
-function writeRequests(sheet, rows, currency) {
+export function updateSheetValues(sheet, rows, previousRows, columns) {
   const cell = value => ({ userEnteredValue: typeof value === 'number' ? { numberValue: value } : { stringValue: value } });
+  return { updateCells: {
+    range: { sheetId: sheet.sheetId, startRowIndex: 0, endRowIndex: Math.max(rows.length, previousRows), startColumnIndex: 0, endColumnIndex: columns },
+    rows: rows.map(row => ({ values: row.map(cell) })),
+    fields: 'userEnteredValue',
+  } };
+}
+
+function writeRequests(sheet, rows, currency) {
   const range = (startRowIndex, endRowIndex, startColumnIndex, endColumnIndex) => ({ sheetId: sheet.sheetId, startRowIndex, endRowIndex, startColumnIndex, endColumnIndex });
   const dark = { red: 0.08, green: 0.20, blue: 0.15 };
   const white = { red: 1, green: 1, blue: 1 };
@@ -64,11 +72,7 @@ function writeRequests(sheet, rows, currency) {
   const width = (startIndex, endIndex, pixelSize) => ({ updateDimensionProperties: { range: { sheetId: sheet.sheetId, dimension: 'COLUMNS', startIndex, endIndex }, properties: { pixelSize }, fields: 'pixelSize' } });
   const monetary = (target, formatCurrency = currency) => ({ repeatCell: { range: target, cell: { userEnteredFormat: { numberFormat: { type: 'NUMBER', pattern: decimalPlaces(formatCurrency) ? '#,##0.00' : '#,##0' } } }, fields: 'userEnteredFormat.numberFormat' } });
   return [
-    { updateCells: {
-      range: range(0, Math.max(rows.length, sheet.rows), 0, 8),
-      rows: rows.map(row => ({ values: row.map(cell) })),
-      fields: 'userEnteredValue',
-    }},
+    updateSheetValues(sheet, rows, sheet.rows, 8),
     header(0), header(3), header(7),
     width(0, 1, 220), width(1, 2, 250), width(2, 8, 145),
     monetary(range(4, 5, 0, 5)),
@@ -77,9 +81,15 @@ function writeRequests(sheet, rows, currency) {
   ];
 }
 
-async function recordRevision(record) {
+export async function recordRevision(record) {
   const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(JSON.stringify(record)));
   return 'v1-' + Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, '0')).join('');
+}
+
+export function withDriveLock(drive, action) {
+  return globalThis.navigator?.locks?.request
+    ? navigator.locks.request('monthwell:' + drive.profile.id, action)
+    : action();
 }
 
 
@@ -125,7 +135,5 @@ export async function saveReport(drive, record, baseRevision) {
     await drive.writeCells(id, writeRequests(current, sheetRows(normalized, revision), normalized.currency));
     return { folder, revision, url: urlFor(id) };
   };
-  return globalThis.navigator?.locks?.request
-    ? navigator.locks.request('monthwell:' + drive.profile.id, save)
-    : save();
+  return withDriveLock(drive, save);
 }

@@ -2,11 +2,14 @@ import { categories, transactionSources, currencies, monthPattern, defaultPriori
 import { googleClientId } from '/config.js';
 import { authorizeGoogle, createGoogleDrive, loadGoogleProvider } from '/google.js';
 import { loadReport, saveReport } from '/ledger.js';
+import { billCalendar, billEntryId, billsForMonth, changeBill, loadBills, nextBillMonth, saveBills } from '/bills.js';
 import { findSavedReports, readSavedReports } from '/history.js';
 import { bangladeshIncomeYear, defaultTaxProfile, estimateBangladeshTax, summarizeBankIncome, taxpayerCategories } from '/tax.js';
 
 const $ = id => document.getElementById(id);
 const icons = {
+  bell: '<path d="M18 8a6 6 0 0 0-12 0c0 6-2 6-2 8h16c0-2-2-2-2-8m-8 11a2 2 0 0 0 4 0"/>',
+  bill: '<path d="M5 3h14v18l-3.5-2-3.5 2-3.5-2L5 21V3Zm3 5h8m-8 4h8m-8 4h5"/>',
   calculator: '<rect x="5" y="3" width="14" height="18" rx="2"/><path d="M8 7h8m-8 4h2m4 0h2m-8 4h2m4 0h2m-8 3h2m4 0h2"/>',
   brand: '<path d="M3.5 16.5v-5l4.2-4.2 4.3 4.2 4.3-4.2 4.2 4.2v5M7.7 7.3v9.2m8.6-9.2v9.2"/>',
   grid: '<rect x="3.5" y="3.5" width="7" height="7" rx="1"/><rect x="13.5" y="3.5" width="7" height="7" rx="1"/><rect x="3.5" y="13.5" width="7" height="7" rx="1"/><rect x="13.5" y="13.5" width="7" height="7" rx="1"/>',
@@ -46,7 +49,10 @@ function node(tag, label, className) {
   return element;
 }
 
-const freshState = () => ({ started: false, currency: 'BDT', folder: null, months: {}, taxProfiles: {}, history: null });
+const freshState = () => ({
+  started: false, currency: 'BDT', folder: null, months: {}, taxProfiles: {}, history: null, readingMonths: new Set(),
+  bills: { schedule: [], revision: null, loaded: false, loading: false, saving: false, error: '' },
+});
 let state = freshState();
 let driveClient = null;
 let googleProvider = null;
@@ -54,11 +60,14 @@ let providerPromise = null;
 let providerError = '';
 let accountBusy = false;
 let reconnect = false;
-const now = new Date();
-const today = [now.getFullYear(), String(now.getMonth() + 1).padStart(2, '0'), String(now.getDate()).padStart(2, '0')].join('-');
+function localDate(date = new Date()) {
+  return [date.getFullYear(), String(date.getMonth() + 1).padStart(2, '0'), String(date.getDate()).padStart(2, '0')].join('-');
+}
+const today = localDate();
 let month = today.slice(0, 7);
 let view = 'overview';
 let editing = null;
+let billPaymentId = null;
 let pendingDelete = false;
 let driveBusy = false;
 let historyController;
@@ -77,7 +86,7 @@ function hasDrafts() {
 }
 
 window.addEventListener('beforeunload', event => {
-  if (hasDrafts()) {
+  if (hasDrafts() || state.bills.saving) {
     event.preventDefault();
     event.returnValue = '';
   }
@@ -263,14 +272,18 @@ function renderDriveLabel() {
 }
 
 function monthIsLoading(key) {
-  return Boolean(state.history?.loading && !state.months[key] &&
+  return state.readingMonths.has(key) || Boolean(state.history?.loading && !state.months[key] &&
     (!state.history.pendingMonths || state.history.pendingMonths.has(key)));
+}
+
+function monthIsUnavailable(key) {
+  return state.history?.failedMonths.has(key) && !state.months[key];
 }
 
 function render() {
   const record = current();
   const pending = monthIsLoading(month);
-  const unavailable = state.history?.failedMonths.has(month) && !state.months[month];
+  const unavailable = monthIsUnavailable(month);
   const monthlyView = view === 'overview' || view === 'activity' || view === 'plan';
   const notice = $('monthSyncNotice');
   notice.hidden = !monthlyView || (!pending && !unavailable);
@@ -285,6 +298,7 @@ function render() {
   $('activity').hidden = !['overview', 'activity'].includes(view) || pending || unavailable;
   $('taxView').hidden = view !== 'tax';
   $('allMonths').hidden = view !== 'history';
+  $('billsView').hidden = view !== 'bills';
   if (view === 'overview' || view === 'plan') {
     const totals = summarize(record.entries);
     if (view === 'overview') renderTotals(record, totals);
@@ -293,6 +307,7 @@ function render() {
   if (view === 'overview' || view === 'activity') renderEntries(record);
   if (view === 'tax') renderTax();
   if (view === 'history') renderAllMonths();
+  renderBills();
   if ($('monthDialog').open) renderMonthPicker();
   renderDriveLabel();
 }
@@ -300,6 +315,7 @@ function render() {
 const views = {
   overview: ['Overview', 'Monthly overview', 'Track your cash flow and give every part of your income a purpose.'],
   activity: ['Transactions', 'Transactions', 'Review and edit income, expenses, savings, and investments.'],
+  bills: ['Bills', 'Recurring bills', 'Set up fixed expenses once and track each month’s payments.'],
   history: ['All months', 'All months', 'Review your monthly records from the Monthwell folder in Google Drive.'],
   plan: ['Budget plan', 'Budget plan', 'See what your income can cover and how much you can set aside.'],
   tax: ['Bangladesh tax', 'Bangladesh tax', 'Estimate annual income tax from recorded bank deposits.'],
@@ -410,6 +426,228 @@ function renderAllMonths() {
     return row;
   }));
 }
+
+function scheduledBills(key, date) {
+  if (monthIsLoading(key) || monthIsUnavailable(key)) return [];
+  const schedule = state.started ? state.bills.schedule : [
+    { id: 'sample-internet', name: 'Home internet', amount: 140000, day: 5, remindDays: 3 },
+    { id: 'sample-electricity', name: 'Electricity', amount: 230000, day: 16, remindDays: 7 },
+    { id: 'sample-phone', name: 'Phone plan', amount: 65000, day: 24, remindDays: null },
+  ].map(bill => ({ ...bill, from: key, until: '', currency: 'BDT', source: 'bank', type: 'Needs', category: 'Utilities' }));
+  return billsForMonth(schedule, key, state.months[key]?.record.entries ?? [], date);
+}
+
+function billStatus({ payment, daysLeft }) {
+  if (payment) return 'Paid';
+  if (daysLeft < 0) return 'Overdue';
+  if (daysLeft === 0) return 'Due today';
+  return 'Upcoming';
+}
+
+function renderBills() {
+  $('billReminders').hidden = true;
+  if (view !== 'overview' && view !== 'bills') return;
+  const date = localDate();
+  const thisMonth = date.slice(0, 7);
+  const occurrences = scheduledBills(month, date);
+  if (view === 'overview') {
+    const upcoming = month === thisMonth ? scheduledBills(nextBillMonth(month), date) : [];
+    const reminders = [...occurrences, ...upcoming].filter(item => item.reminds);
+    $('billReminders').hidden = !reminders.length || Boolean(state.bills.error);
+    const labels = reminders.slice(0, 3).map(item =>
+      node('li', item.bill.name + ' · ' + billStatus(item) + ' · ' + dateLabel(item.date)));
+    if (reminders.length > 3) labels.push(node('li', '+' + (reminders.length - 3) + ' more'));
+    $('billReminderItems').replaceChildren(...labels);
+    $('viewBills').onclick = () => {
+      setView('bills');
+      if (reminders[0]) void selectMonth(reminders[0].month);
+    };
+    return;
+  }
+  const { loaded, loading, saving, error } = state.bills;
+  const reportPending = monthIsLoading(month);
+  const reportFailed = monthIsUnavailable(month);
+  $('refreshBills').hidden = !driveClient;
+  $('refreshBills').disabled = loading || saving || accountBusy || reconnect;
+  $('addBill').disabled = Boolean(driveClient && (!loaded || error || saving || accountBusy || reconnect));
+  $('billsSummary').textContent = state.started
+    ? loading ? 'Loading recurring bills from Drive…' : 'Saved in your Monthwell folder.'
+    : 'Sample bills. Connect Google Drive to use your own list.';
+  const notice = error || (reportPending ? 'Checking this month’s saved payments…' :
+    reportFailed ? 'This month’s report could not be read. Refresh in All months to check its payments.' : '');
+  $('billsNotice').textContent = notice;
+  $('billsNotice').hidden = !notice;
+  $('billsEmpty').hidden = Boolean(occurrences.length || notice);
+  $('billListNote').hidden = !occurrences.length;
+  $('billListNote').textContent = month > thisMonth ? 'Payments can be recorded when this month begins.' :
+    month < thisMonth ? 'Open the current month to edit recurring bills.' :
+      'Use Record payment to add a bill to your transactions. Edit a bill to download its calendar reminder.';
+  $('billRows').replaceChildren(...occurrences.map(item => {
+    const { bill, date, payment, daysLeft } = item;
+    const row = node('li', null, 'bill-row');
+    const detail = node('div', null, 'bill-detail');
+    const subtitle = 'Due ' + dateLabel(date) + ' · ' + transactionSources[bill.source];
+    detail.append(node('strong', bill.name), node('span', subtitle));
+    const amount = node('div', null, 'bill-amount');
+    const paymentCurrency = payment ? state.months[month].record.currency : bill.currency;
+    amount.append(node('strong', money(payment?.amount ?? bill.amount, paymentCurrency)));
+    if (payment && (payment.amount !== bill.amount || paymentCurrency !== bill.currency)) {
+      amount.append(node('small', money(bill.amount, bill.currency) + ' planned'));
+    }
+    const status = node('span', billStatus(item), 'bill-status');
+    status.dataset.kind = payment ? 'paid' : daysLeft < 0 ? 'late' : item.reminds ? 'soon' : 'scheduled';
+    const actions = node('div', null, 'bill-actions');
+    if (month <= thisMonth) {
+      const recordPayment = node('button', payment ? 'Edit transaction' : 'Record payment', 'button light');
+      recordPayment.type = 'button';
+      recordPayment.setAttribute('aria-label', (payment ? 'Edit transaction for ' : 'Record payment for ') + bill.name);
+      recordPayment.addEventListener('click', () => openEntry(payment, item));
+      actions.append(recordPayment);
+    }
+    if (month === thisMonth) {
+      const edit = icon(node('button', null, 'icon-button'), 'edit');
+      edit.type = 'button';
+      edit.title = 'Edit recurring bill';
+      edit.setAttribute('aria-label', 'Edit recurring bill ' + bill.name);
+      edit.disabled = saving || Boolean(error);
+      edit.addEventListener('click', () => openBill(bill));
+      actions.append(edit);
+    }
+    row.append(detail, amount, status, actions);
+    return row;
+  }));
+}
+
+async function syncBills() {
+  const client = driveClient;
+  const bills = state.bills;
+  if (!client || bills.loading || bills.saving || reconnect) return;
+  bills.loading = true;
+  bills.error = '';
+  renderBills();
+  try {
+    const folder = await client.getFolder();
+    const saved = await loadBills(client, folder);
+    if (client !== driveClient) return;
+    Object.assign(bills, saved, { loaded: true });
+  } catch (error) {
+    if (client !== driveClient) return;
+    reconnect ||= error.status === 'reauthentication_required';
+    bills.error = error.message || 'Recurring bills could not be loaded. Try refreshing.';
+  } finally {
+    bills.loading = false;
+    if (client === driveClient) render();
+  }
+}
+
+const billForm = $('billForm');
+let editingBill = null;
+let editingBillId;
+let confirmBillDeletion = false;
+$('billCurrency').replaceChildren(...currencies.map(currency => new Option(currency, currency)));
+$('billDay').replaceChildren(...Array.from({ length: 31 }, (_, i) => new Option(String(i + 1), String(i + 1))));
+
+function billCategories(selected) {
+  const { category, type } = billForm.elements;
+  category.replaceChildren(...categories[type.value].map(value => new Option(value, value)));
+  if (selected) category.value = selected;
+}
+
+function openBill(bill) {
+  if (!driveClient || reconnect) return openDrive();
+  if (accountBusy || driveBusy || state.bills.saving || !state.bills.loaded || state.bills.error) return;
+  editingBill = bill ?? null;
+  editingBillId = bill?.id ?? crypto.randomUUID();
+  confirmBillDeletion = false;
+  billForm.reset();
+  const { name, amount, currency, type, source, day, remindDays } = billForm.elements;
+  const activeMonth = localDate().slice(0, 7);
+  name.value = bill?.name ?? '';
+  currency.value = bill?.currency ?? current().currency;
+  const precision = decimalPlaces(currency.value);
+  amount.value = bill ? (bill.amount / 10 ** precision).toFixed(precision) : '';
+  type.value = bill?.type ?? 'Needs';
+  billCategories(bill?.category);
+  source.value = bill?.source ?? '';
+  day.value = String(bill?.day ?? 1);
+  remindDays.value = bill ? String(bill.remindDays ?? '') : '3';
+  $('billTitle').textContent = bill ? 'Edit recurring bill' : 'Add bill';
+  $('billStart').textContent = (bill ? 'Changes apply from ' : 'Repeats monthly from ') + monthLabel(activeMonth) + '.';
+  $('billCalendarHelp').hidden = !bill || bill.remindDays === null;
+  $('deleteBill').hidden = !bill;
+  $('deleteBill').textContent = 'Delete bill';
+  $('billDeleteNote').hidden = true;
+  $('billError').hidden = true;
+  $('billDialog').showModal();
+  name.focus();
+}
+
+async function storeBill(updated) {
+  const client = driveClient;
+  const bills = state.bills;
+  if (!client || reconnect || bills.saving || accountBusy || driveBusy) return;
+  const activeMonth = localDate().slice(0, 7);
+  const schedule = changeBill(bills.schedule, editingBillId, activeMonth, updated);
+  bills.saving = true;
+  $('billError').hidden = true;
+  $('billSaving').hidden = false;
+  for (const control of billForm.elements) control.disabled = true;
+  try {
+    const result = await saveBills(client, schedule, bills.revision);
+    state.folder = result.folder;
+    Object.assign(bills, result);
+    $('billDialog').close();
+    if (!editingBill && month < activeMonth) await selectMonth(activeMonth);
+    announce(updated ? 'Recurring bill saved to Google Drive.' : 'Recurring bill removed from this month and future months.');
+  } catch (error) {
+    if (error.status === 'reauthentication_required' || error.status === 'bill_conflict') {
+      reconnect ||= error.status === 'reauthentication_required';
+      bills.error = error.message;
+    }
+    $('billError').textContent = error.message || 'The bill could not be saved. Try again.';
+    $('billError').hidden = false;
+  } finally {
+    bills.saving = false;
+    $('billSaving').hidden = true;
+    for (const control of billForm.elements) control.disabled = false;
+    render();
+  }
+}
+
+$('billDialog').addEventListener('cancel', event => { if (state.bills.saving) event.preventDefault(); });
+$('addBill').addEventListener('click', () => openBill());
+$('refreshBills').addEventListener('click', () => { void syncBills(); });
+billForm.elements.type.addEventListener('change', () => billCategories());
+billForm.addEventListener('submit', event => {
+  event.preventDefault();
+  const fields = new FormData(billForm);
+  const currency = fields.get('currency');
+  const amount = minorUnits(fields.get('amount'), currency);
+  const name = fields.get('name').trim();
+  if (!name || !(amount > 0)) {
+    $('billError').textContent = 'Enter a bill name and a positive monthly amount.';
+    $('billError').hidden = false;
+    return;
+  }
+  void storeBill({ name, amount, currency, type: fields.get('type'), category: fields.get('category'),
+    source: fields.get('source'), day: Number(fields.get('day')),
+    remindDays: fields.get('remindDays') === '' ? null : Number(fields.get('remindDays')),
+  });
+});
+$('deleteBill').addEventListener('click', () => {
+  if (!confirmBillDeletion) {
+    confirmBillDeletion = true;
+    $('deleteBill').textContent = 'Confirm delete';
+    $('billDeleteNote').hidden = false;
+    return;
+  }
+  void storeBill(null);
+});
+$('downloadBillReminder').addEventListener('click', () => {
+  if (!editingBill || editingBill.remindDays === null) return;
+  downloadFile('Monthwell-bill-reminder.ics', billCalendar(editingBill, localDate()), 'text/calendar;charset=utf-8');
+});
+window.addEventListener('focus', renderBills);
 
 async function syncDriveHistory() {
   const client = driveClient;
@@ -602,33 +840,45 @@ function fillCategories(type, selected) {
   updateSourceFields();
 }
 
-function openEntry(entry) {
+function openEntry(entry, occurrence) {
   if (!startTracking()) return;
+  if (occurrence && monthIsUnavailable(month)) return;
   const record = current();
   if (!entry && record.entries.length >= 500) {
     announce('This month has reached 500 entries.', false);
     return;
   }
   editing = entry?.id ?? null;
+  billPaymentId = occurrence ? billEntryId(occurrence.bill.id) : null;
   pendingDelete = false;
   entryForm.reset();
-  $('entryTitle').textContent = entry ? 'Edit transaction' : 'Add transaction';
+  $('entryTitle').textContent = entry ? 'Edit transaction' : occurrence ? 'Record bill payment' : 'Add transaction';
   $('entryMonth').textContent = monthLabel(month) + ' · ' + record.currency;
   $('deleteEntry').hidden = !entry;
   $('deleteEntry').textContent = 'Delete';
   $('entryError').hidden = true;
   const { name, type, receivedAs, taxBasisBdt, date, amount } = entryForm.elements;
-  name.value = entry?.name ?? '';
-  type.value = entry?.type ?? 'Income';
-  receivedAs.value = entry?.receivedAs ?? '';
+  const bill = occurrence?.bill;
+  const linked = billPaymentId || entry?.id.startsWith('bill-');
+  for (const option of type.options) {
+    option.hidden = option.disabled = Boolean(linked && (option.value === 'Income' || option.value === 'Savings'));
+  }
+  name.value = entry?.name ?? bill?.name ?? '';
+  type.value = entry?.type ?? bill?.type ?? 'Income';
+  receivedAs.value = entry?.receivedAs ?? bill?.source ?? '';
   taxBasisBdt.value = entry?.taxBasisBdt === undefined ? '' : (entry.taxBasisBdt / 100).toFixed(2);
-  fillCategories(type.value, entry?.category);
+  fillCategories(type.value, entry?.category ?? bill?.category);
   date.min = month + '-01';
   const [year, number] = month.split('-').map(Number);
-  date.max = month + '-' + new Date(Date.UTC(year, number, 0)).getUTCDate();
-  date.value = entry?.date ?? (today.startsWith(month) ? today : date.min);
-  amount.placeholder = decimalPlaces(record.currency) ? '0.00' : '0';
-  amount.value = entry ? (entry.amount / 10 ** decimalPlaces(record.currency)).toFixed(decimalPlaces(record.currency)) : '';
+  const enteredToday = localDate();
+  date.max = linked && enteredToday.startsWith(month) ? enteredToday : month + '-' + new Date(Date.UTC(year, number, 0)).getUTCDate();
+  date.value = entry?.date ?? (enteredToday.startsWith(month) ? enteredToday : occurrence?.date ?? date.min);
+  const precision = decimalPlaces(record.currency);
+  amount.placeholder = precision ? '0.00' : '0';
+  const estimate = entry?.amount ?? (bill?.currency === record.currency ? bill.amount : null);
+  amount.value = estimate == null ? '' : (estimate / 10 ** precision).toFixed(precision);
+  $('billPaymentNote').hidden = !bill || Boolean(entry) || bill.currency === record.currency;
+  $('billPaymentNote').textContent = bill ? 'This bill is in ' + bill.currency + '. Enter the payment amount in ' + record.currency + '.' : '';
   $('entryDialog').showModal();
   name.focus();
 }
@@ -649,7 +899,13 @@ entryForm.addEventListener('submit', event => {
     $('entryError').hidden = false;
     return;
   }
-  const entry = { id: editing ?? crypto.randomUUID(), date: fields.get('date'), name: fields.get('name').trim(),
+  const id = editing ?? billPaymentId ?? crypto.randomUUID();
+  if (id.startsWith('bill-') && !['Needs', 'Wants'].includes(fields.get('type'))) {
+    $('entryError').textContent = 'Choose an expense type for this bill payment.';
+    $('entryError').hidden = false;
+    return;
+  }
+  const entry = { id, date: fields.get('date'), name: fields.get('name').trim(),
     type: fields.get('type'), category: fields.get('category'), amount: minorUnits(fields.get('amount'), record.currency), receivedAs };
   const taxInput = fields.get('taxBasisBdt')?.trim();
   if (entry.type === 'Income' && receivedAs === 'bank' && taxInput) {
@@ -752,21 +1008,25 @@ $('export').addEventListener('click', () => {
     ...record.entries.map(e => [e.date, safeText(e.name), e.type, e.category, (e.amount / 10 ** precision).toFixed(precision), record.currency, transactionSources[e.receivedAs] ?? '',
       e.taxBasisBdt === undefined ? '' : (e.taxBasisBdt / 100).toFixed(2)]),
   ].map(row => row.map(quote).join(','));
-  const url = URL.createObjectURL(new Blob(['\uFEFF' + rows.join('\r\n')], { type: 'text/csv;charset=utf-8' }));
+  downloadFile('Monthwell-' + month + '.csv', '\uFEFF' + rows.join('\r\n'), 'text/csv;charset=utf-8');
+});
+
+function downloadFile(filename, contents, type) {
+  const url = URL.createObjectURL(new Blob([contents], { type }));
   const download = node('a');
   download.href = url;
-  download.download = 'Monthwell-' + month + '.csv';
+  download.download = filename;
   document.body.append(download);
   download.click();
   download.remove();
   setTimeout(() => URL.revokeObjectURL(url), 1000);
-});
+}
 
 function updateDriveDialog() {
   const folder = state.folder;
   const display = $('selectedFolder');
   const connected = Boolean(driveClient);
-  const busy = driveBusy || accountBusy;
+  const busy = driveBusy || accountBusy || state.bills.saving;
   display.hidden = !connected;
   if (connected) {
     display.replaceChildren(node('div', 'Google account'), node('strong', driveClient.profile.email));
@@ -840,7 +1100,7 @@ function openDrive() {
 for (const id of ['openDrive', 'headerDrive', 'footerDrive']) $(id).addEventListener('click', openDrive);
 
 $('driveConnect').addEventListener('click', async () => {
-  if (accountBusy || driveBusy || !googleProvider) return;
+  if (accountBusy || driveBusy || state.bills.saving || !googleProvider) return;
   accountBusy = true;
   showDriveStatus('Choose your Google account…');
   updateDriveDialog();
@@ -869,17 +1129,19 @@ $('driveConnect').addEventListener('click', async () => {
     $('driveDialog').close();
     if (newAccount) setView('history');
     void syncDriveHistory();
+    void syncBills();
   } catch (error) {
     showDriveError(error);
   } finally {
     accountBusy = false;
     updateDriveDialog();
     renderDriveLabel();
+    renderBills();
   }
 });
 
 $('signOut').addEventListener('click', () => {
-  if (!driveClient || driveBusy || accountBusy) return;
+  if (!driveClient || driveBusy || accountBusy || state.bills.saving) return;
   if (hasDrafts() && !window.confirm('Sign out and discard this account’s unsaved changes?')) return;
   historyController?.abort();
   driveClient = null;
@@ -896,13 +1158,18 @@ $('signOut').addEventListener('click', () => {
 async function restoreMonth(key, explicit = false) {
   const client = driveClient;
   if (!client || reconnect || (explicit && (driveBusy || accountBusy))) return;
+  if (state.readingMonths.has(key)) return;
   const prior = state.months[key];
   if (prior?.dirty && !explicit) return;
   if (explicit && prior?.dirty && !window.confirm('Load the Drive copy and replace the unsaved changes for ' + monthLabel(key) + '?')) return;
+  const readingMonths = state.readingMonths;
   if (explicit) {
     driveBusy = true;
     showDriveStatus('Loading ' + monthLabel(key) + '…');
     updateDriveDialog();
+  } else {
+    readingMonths.add(key);
+    render();
   }
   try {
     const folder = await client.getFolder();
@@ -930,6 +1197,8 @@ async function restoreMonth(key, explicit = false) {
     }
   } finally {
     if (explicit) driveBusy = false;
+    else readingMonths.delete(key);
+    if (client === driveClient && month === key) render();
     updateDriveDialog();
   }
 }
