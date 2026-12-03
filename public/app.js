@@ -18,13 +18,14 @@ const icons = {
   pie: '<path d="M11 3a9 9 0 1 0 10 10H11V3Z"/><path d="M14 3.5v6.5h6.5a9 9 0 0 0-6.5-6.5Z"/>',
   drive: '<path d="M9.5 3.5h5l7 12.5H15L9.5 3.5Zm0 0L2.5 16l2.5 4.5L12 8m-7 12.5h14L21.5 16"/>',
   cloud: '<path d="M7 18a4 4 0 1 1 .5-8A5.5 5.5 0 0 1 18 9a4.5 4.5 0 0 1-.5 9H7Z"/>',
+  check: '<path d="m5 12 4 4L19 6"/>',
+  info: '<circle cx="12" cy="12" r="9"/><path d="M12 11v5m0-8h.01"/>',
+  more: '<path d="M5 12h.01M12 12h.01M19 12h.01" stroke-width="3"/>',
   settings: '<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 0 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1.1 1.5v.2a2 2 0 0 1-4 0v-.2a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 0 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1.1H3a2 2 0 0 1 0-4h.2A1.7 1.7 0 0 0 4.7 9a1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 0 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3A1.7 1.7 0 0 0 10 3.2V3a2 2 0 0 1 4 0v.2A1.7 1.7 0 0 0 15.1 4.7a1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 0 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8A1.7 1.7 0 0 0 21 10h.2a2 2 0 0 1 0 4H21a1.7 1.7 0 0 0-1.6 1Z"/>',
-  user: '<circle cx="12" cy="8.5" r="3"/><path d="M5 20a7 7 0 0 1 14 0"/>',
   chevronRight: '<path d="m9 6 6 6-6 6"/>',
   chevronLeft: '<path d="m15 6-6 6 6 6"/>',
   plus: '<path d="M12 5v14M5 12h14"/>',
   calendar: '<rect x="3.5" y="5" width="17" height="15.5" rx="2"/><path d="M7.5 3v4M16.5 3v4m-13 3h17"/>',
-  sparkle: '<path d="m12 2 2.2 7.8L22 12l-7.8 2.2L12 22l-2.2-7.8L2 12l7.8-2.2L12 2Z"/>',
   downLeft: '<path d="M18 6 6 18M6 9v9h9"/>',
   upRight: '<path d="M6 18 18 6m-9 0h9v9"/>',
   trending: '<path d="m3 17 5-5 4 4 7-8m-5 0h5v5"/>',
@@ -71,16 +72,24 @@ let editing = null;
 let billPaymentId = null;
 let pendingDelete = false;
 let driveBusy = false;
+let savingMonth = null;
 let historyController;
 let statusTimer;
 
-function announce(message, clear = true) {
+function announce(message, clear = true, tone = 'info') {
   const status = $('mainStatus');
   clearTimeout(statusTimer);
-  status.textContent = message;
   status.hidden = !message;
+  status.dataset.tone = tone;
+  icon($('mainStatusIcon'), tone === 'success' ? 'check' : 'info');
+  $('mainStatusText').textContent = message;
   if (clear && message) statusTimer = setTimeout(() => { status.hidden = true; }, 5500);
 }
+
+$('dismissStatus').addEventListener('click', () => {
+  announce('');
+  $('pageTitle').focus({ preventScroll: true });
+});
 
 function hasDrafts() {
   return Object.values(state.months).some(item => item.dirty);
@@ -134,13 +143,13 @@ function startTracking() {
     openDrive();
     return false;
   }
-  return !accountBusy && !monthIsLoading(month);
+  return !accountBusy && !monthIsLoading(month) && !monthIsUnavailable(month);
 }
 
 function saveLocal(record) {
   const previous = state.months[record.month];
   state.months[record.month] = { ...previous, record, dirty: true };
-  announce('Draft updated. Save this month to keep it in Google Drive.', false);
+  announce('Draft updated. Use Save month to keep your changes in Drive.');
   render();
 }
 
@@ -157,11 +166,12 @@ function renderTotals(record, totals) {
   const fmt = value => money(value, record.currency);
   for (const [id, value] of Object.entries({ totalIncome: income, totalExpenses: expenses, totalSaved: savings, totalBalance: balance })) $(id).textContent = fmt(value);
   $('totalBalance').classList.toggle('negative', balance < 0);
+  $('balanceLabel').textContent = balance < 0 ? 'Over monthly income' : 'Left to allocate';
   const incomes = record.entries.filter(e => e.type === 'Income').length;
   $('incomeFoot').textContent = incomes ? incomes + (incomes === 1 ? ' income entry' : ' income entries') : 'Add your after-tax income';
   $('expenseFoot').textContent = income ? share(expenses, income) + '% of take-home income' : 'Essentials and wants';
   $('savedFoot').textContent = invested ? fmt(invested) + ' invested' : 'Savings and extra debt payments';
-  $('balanceFoot').textContent = balance < 0 ? 'Over this month’s income' : 'After spending and saving';
+  $('balanceFoot').textContent = 'After spending and saving';
 
   const chartItems = [
     ['Needs', needs, 'var(--needs)'], ['Wants', wants, 'var(--wants)'],
@@ -231,6 +241,7 @@ function renderEntries(record) {
     ? entries.length + (entries.length === 1 ? ' entry this month' : ' entries this month')
     : filtered.length + ' of ' + entries.length + ' entries';
   $('emptyActivity').hidden = visible.length > 0;
+  $('transactionTable').hidden = visible.length === 0;
   $('emptyTitle').textContent = entries.length ? 'No matching transactions' : 'No transactions yet';
   $('emptyMessage').textContent = entries.length ? 'Choose another transaction type to see more.' : 'Add income or an expense to get started.';
   $('emptyAdd').hidden = entries.length > 0;
@@ -238,19 +249,24 @@ function renderEntries(record) {
   $('export').disabled = !state.started || !record.entries.length;
   $('tableBody').replaceChildren(...visible.map(entry => {
     const tr = node('tr');
+    tr.setAttribute('role', 'row');
     const tint = 'tint-' + entry.type.toLowerCase();
-    const detail = node('td');
+    const detail = node('td', null, 'entry-detail');
     const title = node('div', null, 'entry-name');
     const glyph = { Income: 'downLeft', Needs: 'wallet', Wants: 'upRight', Savings: 'trending' }[entry.type];
     title.append(icon(node('span', null, 'entry-icon ' + tint), glyph), node('span', entry.name));
     detail.append(title);
-    const tag = node('td');
+    const tag = node('td', null, 'entry-category');
     tag.append(node('span', entry.category, 'chip ' + tint));
-    const source = node('td', transactionSources[entry.receivedAs] ?? 'Not recorded', 'entry-source');
-    const amount = node('td', (entry.type === 'Income' ? '+' : '−') + money(entry.amount, record.currency), 'right' + (entry.type === 'Income' ? ' inflow' : ''));
-    const action = node('td');
+    const source = node('td', null, 'entry-source');
+    const sourceLabel = node('span', 'Source', 'mobile-cell-label');
+    sourceLabel.setAttribute('aria-hidden', 'true');
+    source.append(sourceLabel, node('span', transactionSources[entry.receivedAs] ?? 'Not recorded'));
+    const amount = node('td', (entry.type === 'Income' ? '+' : '−') + money(entry.amount, record.currency), 'entry-amount right' + (entry.type === 'Income' ? ' inflow' : ''));
+    const action = node('td', null, 'entry-action');
     if (state.started) {
       const edit = icon(node('button', null, 'icon-button'), 'edit');
+      edit.id = 'edit-transaction-' + entry.id;
       edit.type = 'button';
       edit.setAttribute('aria-label', 'Edit ' + entry.name);
       edit.title = 'Edit transaction';
@@ -258,18 +274,35 @@ function renderEntries(record) {
       action.append(edit);
     }
     tr.append(detail, node('td', dateLabel(entry.date), 'date'), tag, source, amount, action);
+    for (const cell of tr.children) cell.setAttribute('role', 'cell');
     return tr;
   }));
 }
 
+function isMonthlyWorkspace() {
+  return ['overview', 'activity', 'plan', 'bills'].includes(view);
+}
+
 function renderDriveLabel() {
   const local = state.months[month];
-  const saved = local?.revision && !local.dirty;
-  const label = driveClient?.profile.email ?? 'Connect your Google account';
+  const monthly = isMonthlyWorkspace();
+  const dirty = monthly && Boolean(local?.dirty);
+  const saved = monthly && Boolean(local?.revision) && !dirty;
+  const writing = savingMonth === month;
+  const quickSave = Boolean(driveClient && !reconnect && (dirty || writing));
+  const header = $('headerDrive');
+  const label = driveClient?.profile.email ?? 'Connect account';
   $('railDriveState').textContent = label;
   $('railDriveState').title = label;
-  $('driveLabel').textContent = !driveClient ? 'Connect Google' : reconnect ? 'Reconnect Google' : saved ? 'Saved to Drive' : 'Save to Drive';
-  $('topAdd').disabled = accountBusy || monthIsLoading(month);
+  $('driveLabel').textContent = !driveClient ? 'Connect Google' : reconnect ? 'Reconnect' : writing ? 'Saving…' : quickSave ? 'Save month' : 'Drive storage';
+  $('driveCompactLabel').textContent = !driveClient ? 'Connect' : quickSave || reconnect ? $('driveLabel').textContent : 'Drive';
+  header.dataset.kind = quickSave ? 'save' : 'account';
+  header.setAttribute('aria-label', !driveClient ? 'Connect Google' : reconnect ? 'Reconnect Google Drive' : $('driveLabel').textContent);
+  header.disabled = accountBusy || (quickSave && driveBusy);
+  $('monthState').hidden = !dirty && !saved;
+  $('monthState').dataset.state = dirty ? 'draft' : 'saved';
+  $('monthState').textContent = dirty ? 'Unsaved draft' : 'Saved to Drive';
+  $('topAdd').disabled = accountBusy || monthIsLoading(month) || Boolean(monthIsUnavailable(month));
 }
 
 function monthIsLoading(key) {
@@ -290,12 +323,13 @@ function render() {
   notice.hidden = !monthlyView || (!pending && !unavailable);
   notice.textContent = pending ? 'Loading ' + monthLabel(month) + ' from Drive…' : 'This report could not be loaded. Try refreshing in All months.';
   displayMonthName();
-  $('monthControl').hidden = view === 'history' || view === 'balances';
-  $('demoBanner').hidden = state.started || view === 'balances';
+  $('periodTools').hidden = view === 'history' || view === 'balances';
+  $('demoBanner').hidden = state.started || ['balances', 'bills', 'history'].includes(view);
+  $('demoTitle').textContent = view === 'tax' ? 'Sample tax estimate' : 'Sample month';
   $('overview').hidden = view !== 'overview' || pending || unavailable;
   $('analysis').hidden = !['overview', 'plan'].includes(view) || pending || unavailable;
   $('distribution').hidden = view === 'plan';
-  $('analysis').style.gridTemplateColumns = view === 'plan' ? 'minmax(0, 1fr)' : '';
+  $('analysis').classList.toggle('only-plan', view === 'plan');
   $('activity').hidden = !['overview', 'activity'].includes(view) || pending || unavailable;
   $('taxView').hidden = view !== 'tax';
   $('allMonths').hidden = view !== 'history';
@@ -316,33 +350,62 @@ function render() {
 }
 
 const views = {
-  overview: ['Overview', 'Monthly overview', 'Track your cash flow and give every part of your income a purpose.'],
-  activity: ['Transactions', 'Transactions', 'Review and edit income, expenses, savings, and investments.'],
-  bills: ['Bills', 'Recurring bills', 'Set up fixed expenses once and track each month’s payments.'],
-  balances: ['Debt & savings', 'Debt & savings', 'See what you owe, what you pay each month, and how much you’ve saved.'],
-  history: ['All months', 'All months', 'Review your monthly records from the Monthwell folder in Google Drive.'],
-  plan: ['Budget plan', 'Budget plan', 'See what your income can cover and how much you can set aside.'],
-  tax: ['Bangladesh tax', 'Bangladesh tax', 'Estimate annual income tax from recorded bank deposits.'],
+  overview: ['Overview', 'Monthly overview', 'See what came in, where it went, and what’s left.', ''],
+  activity: ['Transactions', 'Transactions', 'Review and edit income, expenses, savings, and investments.', '#transactions'],
+  bills: ['Bills', 'Recurring bills', 'Set up fixed expenses once and track each month’s payments.', '#bills'],
+  balances: ['Debt & savings', 'Debt & savings', 'See what you owe, what you pay each month, and how much you’ve saved.', '#balances'],
+  history: ['All months', 'All months', 'Review your monthly records from Google Drive.', '#all-months'],
+  plan: ['Budget plan', 'Budget plan', 'See what your income can cover and how much you can set aside.', '#budget-plan'],
+  tax: ['Bangladesh tax', 'Bangladesh tax', 'Estimate annual income tax from recorded bank deposits.', '#tax'],
 };
 
-function setView(next) {
+function viewFromLocation() {
+  return Object.keys(views).find(key => views[key][3] === window.location.hash) ?? 'overview';
+}
+
+function setView(next, { push = true, focus = true } = {}) {
   view = next;
-  const [crumb, title, description] = views[view];
+  const [crumb, title, description, hash] = views[view];
+  if (push && window.location.hash !== hash) window.history.pushState(null, '', window.location.pathname + window.location.search + hash);
+  document.title = crumb + ' · Monthwell';
   $('breadcrumb').textContent = crumb;
   $('pageTitle').textContent = title;
   $('pageDescription').textContent = description;
   $('activityTitle').textContent = view === 'overview' ? 'Recent transactions' : 'All transactions';
-  for (const button of document.querySelectorAll('.nav-item')) {
+  for (const button of document.querySelectorAll('.nav-item[data-view], .dock-item[data-view]')) {
     const active = button.dataset.view === view;
     button.classList.toggle('selected', active);
     if (active) button.setAttribute('aria-current', 'page');
     else button.removeAttribute('aria-current');
   }
+  const more = !['overview', 'activity', 'bills'].includes(view);
+  $('openMore').classList.toggle('selected', more);
+  $('openMore').setAttribute('aria-label', more ? 'More pages, current page ' + crumb : 'More pages');
   render();
   window.scrollTo({ top: 0, behavior: 'instant' });
+  if (focus) $('pageTitle').focus({ preventScroll: true });
 }
 
-for (const button of document.querySelectorAll('.nav-item')) button.addEventListener('click', () => setView(button.dataset.view));
+for (const button of document.querySelectorAll('button[data-view]')) button.addEventListener('click', () => {
+  if ($('moreDialog').open) $('moreDialog').close();
+  setView(button.dataset.view);
+});
+window.addEventListener('hashchange', () => {
+  const next = viewFromLocation();
+  if (next !== view) setView(next, { push: false });
+});
+document.querySelector('.skip-link').addEventListener('click', event => {
+  event.preventDefault();
+  $('main').focus();
+});
+$('openMore').addEventListener('click', () => $('moreDialog').showModal());
+window.matchMedia('(min-width: 881px)').addEventListener('change', event => {
+  if (event.matches && $('moreDialog').open) $('moreDialog').close();
+});
+$('moreDrive').addEventListener('click', () => {
+  $('moreDialog').close();
+  openDrive();
+});
 $('viewTransactions').addEventListener('click', () => setView('activity'));
 $('filter').addEventListener('change', () => renderEntries(current()));
 for (const button of document.querySelectorAll('.close-dialog')) button.addEventListener('click', () => button.closest('dialog').close());
@@ -407,14 +470,16 @@ function renderAllMonths() {
   $('refreshReports').disabled = Boolean(history?.loading || reconnect);
   $('reportsStatus').textContent = history?.loading
     ? history.pendingMonths ? 'Checking ' + (history.total - history.pendingMonths.size) + ' of ' + history.total + ' reports…' : 'Finding your saved reports…'
-    : !state.started ? 'Connect Google to see your saved months.' : entries.length + (entries.length === 1 ? ' month in this view' : ' months in this view');
+    : !state.started ? 'Sample report. Connect Google to see your saved months.' : entries.length + (entries.length === 1 ? ' month in this view' : ' months in this view');
   $('reportsNotice').textContent = history?.message ?? '';
   $('reportsNotice').hidden = !history?.message;
   $('reportsBody').replaceChildren(...entries.map(([key, item]) => {
     const { record, dirty } = item;
     const totals = summarize(record.entries);
     const row = node('tr');
-    const period = node('td');
+    row.setAttribute('role', 'row');
+    const period = node('td', null, 'report-period');
+    period.setAttribute('role', 'cell');
     const review = node('button', monthLabel(key), 'text-button');
     review.type = 'button';
     review.setAttribute('aria-label', 'View transactions for ' + monthLabel(key));
@@ -426,7 +491,15 @@ function renderAllMonths() {
     period.append(review);
     if (dirty) period.append(node('small', 'Unsaved draft'));
     else if (history?.failedMonths.has(key)) period.append(node('small', 'Last loaded version'));
-    row.append(period, ...[totals.income, totals.expenses, totals.savings].map(amount => node('td', money(amount, record.currency), 'right')));
+    const figures = [['Income', totals.income], ['Expenses', totals.expenses], ['Saved & invested', totals.savings]];
+    row.append(period, ...figures.map(([label, amount]) => {
+      const cell = node('td', null, 'right report-value');
+      cell.setAttribute('role', 'cell');
+      const caption = node('span', label, 'mobile-cell-label');
+      caption.setAttribute('aria-hidden', 'true');
+      cell.append(caption, node('span', money(amount, record.currency)));
+      return cell;
+    }));
     return row;
   }));
 }
@@ -892,7 +965,6 @@ entryForm.elements.category.addEventListener('change', updateSourceFields);
 entryForm.elements.receivedAs.addEventListener('change', updateSourceFields);
 $('topAdd').addEventListener('click', () => openEntry());
 $('emptyAdd').addEventListener('click', () => openEntry());
-$('start').addEventListener('click', () => openEntry());
 entryForm.addEventListener('submit', event => {
   event.preventDefault();
   const fields = new FormData(entryForm);
@@ -928,7 +1000,12 @@ entryForm.addEventListener('submit', event => {
     return;
   }
   $('entryDialog').close();
+  if (!isMonthlyWorkspace()) setView('activity', { focus: false });
+  if ($('filter').value !== 'all' && $('filter').value !== entry.type) $('filter').value = 'all';
   saveLocal(updated);
+  if (view === 'activity' || view === 'overview') {
+    ($('edit-transaction-' + id) ?? $('topAdd')).focus({ preventScroll: true });
+  }
 });
 
 $('deleteEntry').addEventListener('click', () => {
@@ -940,6 +1017,7 @@ $('deleteEntry').addEventListener('click', () => {
   const record = current();
   $('entryDialog').close();
   saveLocal({ ...record, entries: record.entries.filter(entry => entry.id !== editing) });
+  $('topAdd').focus({ preventScroll: true });
 });
 
 const planForm = $('planForm');
@@ -1061,13 +1139,15 @@ function updateDriveDialog() {
   $('saveDrive').disabled = !connected || busy || reconnect || !state.months[month]?.record;
 }
 
-function showDriveStatus(label) {
-  $('driveStatus').textContent = label;
+function showDriveStatus(label, tone = 'info') {
+  const status = $('driveStatus');
+  status.textContent = label;
+  status.dataset.tone = tone;
 }
 
 function showDriveError(error) {
   if (error.status === 'reauthentication_required') reconnect = true;
-  showDriveStatus(error.message);
+  showDriveStatus(error.message, 'error');
   renderDriveLabel();
 }
 
@@ -1101,7 +1181,11 @@ function openDrive() {
   prepareGoogleProvider();
   updateDriveDialog();
 }
-for (const id of ['openDrive', 'headerDrive', 'footerDrive']) $(id).addEventListener('click', openDrive);
+for (const id of ['openDrive', 'footerDrive']) $(id).addEventListener('click', openDrive);
+$('headerDrive').addEventListener('click', () => {
+  if ($('headerDrive').dataset.kind === 'save') void saveCurrentMonth();
+  else openDrive();
+});
 
 $('driveConnect').addEventListener('click', async () => {
   if (accountBusy || driveBusy || state.bills.saving || balances.saving || !googleProvider) return;
@@ -1132,7 +1216,7 @@ $('driveConnect').addEventListener('click', async () => {
     state.started = true;
     announce('');
     $('driveDialog').close();
-    if (newAccount && view !== 'balances') setView('history');
+    if (newAccount && view === 'overview') setView('history');
     void syncDriveHistory();
     void syncBills();
   } catch (error) {
@@ -1200,7 +1284,7 @@ async function restoreMonth(key, explicit = false) {
         reconnect = true;
         renderDriveLabel();
       }
-      if (month === key) announce(error.message, false);
+      if (month === key) announce(error.message, false, 'error');
     }
   } finally {
     if (explicit) driveBusy = false;
@@ -1211,14 +1295,17 @@ async function restoreMonth(key, explicit = false) {
 }
 
 $('loadDrive').addEventListener('click', () => { void restoreMonth(month, true); });
-$('saveDrive').addEventListener('click', async () => {
-  if (driveBusy || accountBusy || !driveClient || reconnect || !state.months[month]?.record) return;
+$('saveDrive').addEventListener('click', () => { void saveCurrentMonth(); });
+async function saveCurrentMonth() {
+  if (driveBusy || accountBusy || !driveClient || reconnect || monthIsLoading(month) || !state.months[month]?.record) return;
   const client = driveClient;
   const key = month;
   const prior = state.months[key];
   driveBusy = true;
+  savingMonth = key;
   showDriveStatus('Saving ' + monthLabel(key) + '…');
   updateDriveDialog();
+  renderDriveLabel();
   try {
     const result = await saveReport(client, prior.record, prior.revision);
     if (driveClient !== client) return;
@@ -1227,16 +1314,21 @@ $('saveDrive').addEventListener('click', async () => {
     state.months[key] = {
       record: latest.record, revision: result.revision, url: result.url, dirty: latest !== prior,
     };
-    render();
     showDriveStatus(latest === prior ? 'Saved ' + monthLabel(key) + ' to Google Drive.' : 'Saved the earlier version. Save again to include your latest edits.');
-    announce(monthLabel(key) + ' saved to Google Drive.');
+    if (latest === prior) announce(monthLabel(key) + ' saved to Google Drive.', true, 'success');
+    else announce('The draft changed while saving. Use Save month again to include your latest edits.', false);
   } catch (error) {
-    if (driveClient === client) showDriveError(error);
+    if (driveClient === client) {
+      showDriveError(error);
+      if (!$('driveDialog').open) announce(error.message || 'The month couldn’t be saved. Try again.', false, 'error');
+    }
   } finally {
     driveBusy = false;
+    savingMonth = null;
+    render();
     updateDriveDialog();
   }
-});
+}
 
 const balances = setupBalanceView({
   $, node, icon, money, openDrive,
@@ -1250,5 +1342,5 @@ const balances = setupBalanceView({
     renderDriveLabel();
   },
 });
-render();
+setView(viewFromLocation(), { push: false, focus: false });
 prepareGoogleProvider();

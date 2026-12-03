@@ -3,70 +3,79 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<meta name="theme-color" content="#f6f8f0">
+<meta name="theme-color" content="#f3f5ef">
 <title>Monthwell · Personal finances</title>
 <meta name="description" content="Track income, plan your spending, and save monthly records to your Google Drive.">
 <link href="/styles.css" rel="stylesheet">
 <script type="module" src="/app.js"></script>
 </head>
 <body>
+<a class="skip-link" href="#main">Skip to content</a>
 <aside class="rail" aria-label="Sidebar">
   <div class="brand"><span class="brand-icon" data-icon="brand"></span><span>monthwell<span class="brand-dot">.</span></span></div>
   <div class="rail-body">
-    <span class="nav-label">WORKSPACE</span>
     <nav class="navigation" aria-label="Workspace">
+      <div class="nav-group" role="group" aria-label="Track">
+      <span class="nav-label">Track</span>
       <button class="nav-item selected" type="button" data-view="overview" aria-current="page"><span data-icon="grid"></span> Overview</button>
       <button class="nav-item" type="button" data-view="activity"><span data-icon="activity"></span> Transactions</button>
       <button class="nav-item" type="button" data-view="bills"><span data-icon="bill"></span> Bills</button>
       <button class="nav-item" type="button" data-view="balances"><span data-icon="wallet"></span> Debt &amp; savings</button>
-      <button class="nav-item" type="button" data-view="history"><span data-icon="calendar"></span> All months</button>
+      </div>
+      <div class="nav-group" role="group" aria-label="Plan and review">
+      <span class="nav-label">Plan &amp; review</span>
       <button class="nav-item" type="button" data-view="plan"><span data-icon="pie"></span> Budget plan</button>
       <button class="nav-item" type="button" data-view="tax"><span data-icon="calculator"></span> Bangladesh tax</button>
+      <button class="nav-item" type="button" data-view="history"><span data-icon="calendar"></span> All months</button>
+      </div>
     </nav>
   </div>
   <div class="rail-bottom">
-    <div class="rail-storage">
-      <div class="drive-symbol" data-icon="drive"></div>
-      <div><strong>Google Drive</strong><small id="railDriveState">Connect your Google account</small></div>
-      <button class="icon-button" id="openDrive" type="button" title="Drive settings" aria-label="Drive settings" data-icon="settings"></button>
-    </div>
-    <div class="rail-profile"><span class="profile-icon" data-icon="user"></span><span>Personal workspace</span></div>
+    <button class="rail-storage" id="openDrive" type="button" aria-label="Drive settings" aria-describedby="railDriveState">
+      <span class="drive-symbol" data-icon="drive"></span>
+      <span><strong>Google Drive</strong><small id="railDriveState">Connect account</small></span>
+      <span class="rail-storage-icon" data-icon="settings"></span>
+    </button>
   </div>
 </aside>
 
 <div class="page-shell">
   <header class="topbar">
     <div class="breadcrumb"><span>Workspace</span><span data-icon="chevronRight"></span><strong id="breadcrumb">Overview</strong></div>
+    <button type="button" class="brand mobile-brand" data-view="overview" aria-label="Monthwell overview"><span class="brand-icon" data-icon="brand"></span><span class="mobile-wordmark">monthwell<span class="brand-dot">.</span></span></button>
     <div class="top-actions">
-      <button type="button" id="headerDrive" class="drive-link"><span data-icon="cloud"></span><span id="driveLabel">Connect Google</span></button>
-      <button type="button" class="button primary" id="topAdd"><span data-icon="plus"></span> Add transaction</button>
+      <button type="button" id="headerDrive" class="button drive-action"><span id="driveActionIcon" data-icon="cloud"></span><span id="driveLabel">Connect Google</span><span class="drive-compact-label" id="driveCompactLabel" aria-hidden="true">Connect</span></button>
+      <button type="button" class="button primary" id="topAdd" aria-label="Add transaction"><span data-icon="plus"></span><span class="add-label">Add transaction</span><span class="add-compact-label" aria-hidden="true">Add entry</span></button>
     </div>
   </header>
-  <main id="main">
+  <main id="main" tabindex="-1">
     <section class="heading">
-      <div><div class="eyebrow"><span class="live-dot"></span> PERSONAL FINANCE</div><h1 id="pageTitle">Monthly overview</h1><p id="pageDescription">Track your cash flow and give every part of your income a purpose.</p></div>
-      <div class="month-control" id="monthControl">
-        <button id="previousMonth" type="button" class="month-step" data-icon="chevronLeft" aria-label="Previous month"></button>
-        <button id="chooseMonth" type="button" class="month-label"><span data-icon="calendar"></span><span id="monthName"></span></button>
-        <button id="nextMonth" type="button" class="month-step" data-icon="chevronRight" aria-label="Next month"></button>
+      <div><h1 id="pageTitle" tabindex="-1">Monthly overview</h1><p id="pageDescription">See what came in, where it went, and what’s left.</p></div>
+      <div class="period-tools" id="periodTools">
+        <span class="month-state" id="monthState" hidden></span>
+        <div class="month-control" id="monthControl" role="group" aria-label="Reporting month">
+          <button id="previousMonth" type="button" class="month-step" data-icon="chevronLeft" aria-label="Previous month"></button>
+          <button id="chooseMonth" type="button" class="month-label" aria-haspopup="dialog"><span data-icon="calendar"></span><span id="monthName"></span></button>
+          <button id="nextMonth" type="button" class="month-step" data-icon="chevronRight" aria-label="Next month"></button>
+        </div>
       </div>
     </section>
 
-    <div id="demoBanner" class="demo-banner" hidden><span class="sample-icon" data-icon="sparkle"></span><div><strong>Sample month</strong><span>Explore with example numbers, then connect Google to start tracking.</span></div><button id="start" class="button light" type="button">Connect Google</button></div>
-    <div id="mainStatus" role="status" hidden></div>
+    <div id="demoBanner" class="demo-banner" hidden><span class="sample-icon" data-icon="info"></span><div><strong id="demoTitle">Sample month</strong><span>Connect Google Drive to start tracking your own finances.</span></div></div>
+    <div id="mainStatus" class="main-notice" hidden><span id="mainStatusIcon" data-icon="info"></span><p id="mainStatusText" role="status"></p><button id="dismissStatus" type="button" class="icon-button" aria-label="Dismiss message" data-icon="x"></button></div>
     <p id="monthSyncNotice" class="history-notice" role="status" hidden></p>
+
+    <section id="overview" aria-label="Monthly totals" class="metrics">
+      <article class="metric metric-feature"><span class="metric-icon balance" data-icon="wallet"></span><span class="metric-label" id="balanceLabel">Left to allocate</span><strong id="totalBalance"></strong><small id="balanceFoot"></small></article>
+      <article class="metric"><span class="metric-icon income" data-icon="downLeft"></span><span class="metric-label">Take-home income</span><strong id="totalIncome"></strong><small id="incomeFoot"></small></article>
+      <article class="metric"><span class="metric-icon expense" data-icon="upRight"></span><span class="metric-label">Expenses</span><strong id="totalExpenses"></strong><small id="expenseFoot"></small></article>
+      <article class="metric"><span class="metric-icon savings" data-icon="trending"></span><span class="metric-label">Saved &amp; invested</span><strong id="totalSaved"></strong><small id="savedFoot"></small></article>
+    </section>
 
     <section id="billReminders" class="bill-reminders" aria-labelledby="billReminderTitle" hidden>
       <span class="bill-reminder-icon" data-icon="bell"></span>
       <div><h2 id="billReminderTitle">Bill reminders</h2><ul id="billReminderItems"></ul></div>
       <button id="viewBills" class="button light" type="button">View bills</button>
-    </section>
-
-    <section id="overview" aria-label="Monthly totals" class="metrics">
-      <article class="metric"><span class="metric-icon income" data-icon="downLeft"></span><span class="metric-label">Take-home income</span><strong id="totalIncome"></strong><small id="incomeFoot"></small></article>
-      <article class="metric"><span class="metric-icon expense" data-icon="upRight"></span><span class="metric-label">Expenses</span><strong id="totalExpenses"></strong><small id="expenseFoot"></small></article>
-      <article class="metric"><span class="metric-icon savings" data-icon="trending"></span><span class="metric-label">Saved &amp; invested</span><strong id="totalSaved"></strong><small id="savedFoot"></small></article>
-      <article class="metric"><span class="metric-icon balance" data-icon="wallet"></span><span class="metric-label">Left to allocate</span><strong id="totalBalance"></strong><small id="balanceFoot"></small></article>
     </section>
 
     <section id="analysis" class="analysis" aria-label="Spending and budget plan">
@@ -95,7 +104,7 @@
     <section class="panel transactions month-reports" id="allMonths" aria-label="All months" hidden>
       <div class="panel-top"><div><h2>Monthly reports</h2><p id="reportsStatus" role="status"></p></div><button id="refreshReports" class="button light" type="button" hidden>Refresh from Drive</button></div>
       <p id="reportsNotice" class="history-notice" role="status" hidden></p>
-      <div class="table-wrap" id="reportsTable" hidden><table><thead><tr><th scope="col">Month</th><th scope="col" class="right">Income</th><th scope="col" class="right">Expenses</th><th scope="col" class="right">Saved &amp; invested</th></tr></thead><tbody id="reportsBody"></tbody></table></div>
+      <div class="table-wrap" id="reportsTable" hidden><table role="table"><thead role="rowgroup"><tr role="row"><th role="columnheader" scope="col">Month</th><th role="columnheader" scope="col" class="right">Income</th><th role="columnheader" scope="col" class="right">Expenses</th><th role="columnheader" scope="col" class="right">Saved &amp; invested</th></tr></thead><tbody role="rowgroup" id="reportsBody"></tbody></table></div>
       <div id="reportsEmpty" class="empty-state" hidden><span data-icon="calendar"></span><strong>No saved months yet</strong><small>Record your income or expenses, then use Save month to keep a report in Drive.</small><button type="button" class="button light" id="reportsAdd"><span data-icon="plus"></span> Add transaction</button></div>
     </section>
 
@@ -174,7 +183,7 @@
 
     <section class="panel transactions" id="activity" aria-label="Transactions">
       <div class="panel-top"><div><h2 id="activityTitle">Recent transactions</h2><p id="entryCount"></p></div><div class="table-controls"><label class="sr-only" for="filter">Filter transactions</label><select id="filter"><option value="all">All types</option><option>Income</option><option>Needs</option><option>Wants</option><option>Savings</option></select><button class="button light" id="export" type="button" title="Download all entries for the selected month as CSV" aria-label="Export transactions as CSV"><span data-icon="download"></span> Export</button></div></div>
-      <div class="table-wrap" role="region" aria-label="Transaction list" tabindex="0"><table><thead><tr><th scope="col">Transaction</th><th scope="col">Date</th><th scope="col">Category</th><th scope="col">Source</th><th scope="col" class="right">Amount</th><th scope="col"><span class="sr-only">Actions</span></th></tr></thead><tbody id="tableBody"></tbody></table></div>
+      <div class="table-wrap" id="transactionTable"><table role="table"><thead role="rowgroup"><tr role="row"><th role="columnheader" scope="col">Transaction</th><th role="columnheader" scope="col">Date</th><th role="columnheader" scope="col">Category</th><th role="columnheader" scope="col">Source</th><th role="columnheader" scope="col" class="right">Amount</th><th role="columnheader" scope="col"><span class="sr-only">Actions</span></th></tr></thead><tbody role="rowgroup" id="tableBody"></tbody></table></div>
       <div id="emptyActivity" class="empty-state" hidden><span data-icon="activity"></span><strong id="emptyTitle">No transactions yet</strong><small id="emptyMessage">Add income or an expense to get started.</small><button type="button" class="button light" id="emptyAdd"><span data-icon="plus"></span> Add transaction</button></div>
       <div id="tableFooter" class="table-footer" hidden><button id="viewTransactions" type="button" class="text-button">View all transactions</button></div>
     </section>
@@ -182,20 +191,38 @@
   </main>
 </div>
 
+<nav class="mobile-nav" aria-label="Workspace">
+  <button class="dock-item selected" type="button" data-view="overview" aria-current="page"><span data-icon="grid"></span> Overview</button>
+  <button class="dock-item" type="button" data-view="activity"><span data-icon="activity"></span> Transactions</button>
+  <button class="dock-item" type="button" data-view="bills"><span data-icon="bill"></span> Bills</button>
+  <button class="dock-item" type="button" id="openMore" aria-haspopup="dialog"><span data-icon="more"></span> More</button>
+</nav>
+
+<dialog id="moreDialog" class="more-dialog" aria-labelledby="moreTitle">
+  <div class="dialog-top"><h2 id="moreTitle">More pages</h2><button type="button" class="icon-button close-dialog" aria-label="Close" data-icon="x"></button></div>
+  <nav class="more-nav" aria-label="More pages">
+    <button class="nav-item" type="button" data-view="balances"><span data-icon="wallet"></span> Debt &amp; savings</button>
+    <button class="nav-item" type="button" data-view="plan"><span data-icon="pie"></span> Budget plan</button>
+    <button class="nav-item" type="button" data-view="tax"><span data-icon="calculator"></span> Bangladesh tax</button>
+    <button class="nav-item" type="button" data-view="history"><span data-icon="calendar"></span> All months</button>
+    <button class="nav-item" type="button" id="moreDrive"><span data-icon="cloud"></span> Drive settings</button>
+  </nav>
+</dialog>
+
 <dialog id="entryDialog" aria-labelledby="entryTitle">
 <form id="entryForm">
   <div class="dialog-top"><div><h2 id="entryTitle">Add transaction</h2><p id="entryMonth"></p></div><button type="button" class="icon-button close-dialog" aria-label="Close" data-icon="x"></button></div>
   <div class="dialog-fields">
     <label>Description<input name="name" required maxlength="100" placeholder="e.g. Monthly salary"></label>
     <div class="fields-grid"><label>Type<select name="type"><option>Income</option><option>Needs</option><option>Wants</option><option>Savings</option></select></label><label>Category<select name="category"></select></label></div>
-    <div class="fields-grid"><label id="amountLabel">Amount<input name="amount" type="text" inputmode="decimal" required placeholder="0.00" maxlength="15"></label><label>Date<input name="date" type="date" required></label></div>
+    <div class="fields-grid"><label id="amountLabel">Amount<input name="amount" type="text" inputmode="decimal" required placeholder="0.00" maxlength="15" aria-describedby="entryHelp billPaymentNote"></label><label>Date<input name="date" type="date" required></label></div>
+    <p class="field-note" id="entryHelp">Enter income after taxes and paycheck deductions.</p>
+    <p class="field-note" id="billPaymentNote" hidden></p>
     <label>Source<select name="receivedAs" required><option value="">Choose a source</option><option value="cash">Cash</option><option value="bank">Bank account</option><option value="other">Other</option></select></label>
     <div id="bankTaxFields" class="bank-tax-fields" hidden>
       <label>Amount for Bangladesh tax (BDT)<input name="taxBasisBdt" type="text" inputmode="decimal" maxlength="15" aria-describedby="bankTaxHelp"></label>
       <p class="field-note" id="bankTaxHelp"></p>
     </div>
-    <p class="field-note" id="entryHelp">Enter income after taxes and paycheck deductions.</p>
-    <p class="field-note" id="billPaymentNote" hidden></p>
     <div class="dialog-error" id="entryError" role="alert" hidden></div>
   </div>
   <div class="dialog-actions"><button type="button" id="deleteEntry" class="button danger" hidden>Delete</button><button type="button" class="button light close-dialog">Cancel</button><button type="submit" class="button primary">Save transaction</button></div>
