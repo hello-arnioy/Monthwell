@@ -1,4 +1,7 @@
 import { categories, currencies, monthPattern, defaultPriorities, decimalPlaces, minorUnits, validateMonth, summarize, recommend } from '/budget.js';
+import { googleClientId } from '/config.js';
+import { authorizeGoogle, createGoogleDrive, loadGoogleProvider } from '/google.js';
+import { loadReport, saveReport } from '/ledger.js';
 
 const $ = id => document.getElementById(id);
 const icons = {
@@ -40,10 +43,14 @@ function node(tag, label, className) {
   return element;
 }
 
-const storageKey = 'monthwell-v1';
-let state;
-try { state = JSON.parse(localStorage.getItem(storageKey)); } catch { /* Start with fresh local storage. */ }
-state = { started: false, currency: 'BDT', folder: null, months: {}, ...state };
+const freshState = () => ({ started: false, currency: 'BDT', folder: null, months: {} });
+let state = freshState();
+let driveClient = null;
+let googleProvider = null;
+let providerPromise = null;
+let providerError = '';
+let accountBusy = false;
+let reconnect = false;
 const now = new Date();
 const today = [now.getFullYear(), String(now.getMonth() + 1).padStart(2, '0'), String(now.getDate()).padStart(2, '0')].join('-');
 let month = today.slice(0, 7);
@@ -51,8 +58,6 @@ let view = 'overview';
 let editing = null;
 let pendingDelete = false;
 let driveBusy = false;
-let folderQuery = '';
-let folderToken = null;
 let remoteMonths = [];
 let remoteToken = null;
 let statusTimer;
@@ -65,15 +70,16 @@ function announce(message, clear = true) {
   if (clear && message) statusTimer = setTimeout(() => { status.hidden = true; }, 5500);
 }
 
-function persist() {
-  try {
-    localStorage.setItem(storageKey, JSON.stringify(state));
-    return true;
-  } catch {
-    announce('Browser storage is unavailable. Save this month to Drive or export it before closing.', false);
-    return false;
-  }
+function hasDrafts() {
+  return Object.values(state.months).some(item => item.dirty);
 }
+
+window.addEventListener('beforeunload', event => {
+  if (hasDrafts()) {
+    event.preventDefault();
+    event.returnValue = '';
+  }
+});
 
 function blank(key = month) {
   return { month: key, currency: state.currency, priorities: { ...defaultPriorities }, entries: [] };
@@ -112,17 +118,17 @@ const share = (value, total) => total ? Math.round(value * 100 / total) : null;
 const displayMonthName = () => $('monthName').textContent = monthLabel(month);
 
 function startTracking() {
-  if (!state.started) {
-    state.started = true;
-    persist();
-    render();
+  if (!driveClient) {
+    openDrive();
+    return false;
   }
+  return !accountBusy;
 }
 
 function saveLocal(record) {
   const previous = state.months[record.month];
   state.months[record.month] = { ...previous, record, dirty: true };
-  if (persist()) announce('Changes saved in this browser.');
+  announce('Draft updated. Save this month to keep it in Google Drive.', false);
   render();
 }
 
@@ -235,10 +241,12 @@ function renderEntries(record) {
 
 function renderDriveLabel() {
   const local = state.months[month];
-  const saved = local?.folderId && local.folderId === state.folder?.id && local.revision && !local.dirty;
-  $('railDriveState').textContent = state.folder?.name ?? 'Choose a folder';
-  $('railDriveState').title = state.folder?.name ?? '';
-  $('driveLabel').textContent = saved ? 'Saved to Drive' : state.folder ? 'Save to Drive' : 'Connect Drive';
+  const saved = local?.revision && !local.dirty;
+  const label = driveClient?.profile.email ?? 'Connect your Google account';
+  $('railDriveState').textContent = label;
+  $('railDriveState').title = label;
+  $('driveLabel').textContent = !driveClient ? 'Connect Google' : reconnect ? 'Reconnect Google' : saved ? 'Saved to Drive' : 'Save to Drive';
+  $('topAdd').disabled = accountBusy;
 }
 
 function render() {
@@ -291,7 +299,7 @@ async function selectMonth(value) {
   $('filter').value = 'all';
   announce('');
   render();
-  if (state.started && state.folder && !state.months[value]?.dirty) await restoreMonth(value);
+  if (driveClient && !state.months[value]?.dirty) await restoreMonth(value);
 }
 
 function stepMonth(offset) {
@@ -318,10 +326,10 @@ function renderHistory() {
     const button = node('button');
     button.type = 'button';
     button.append(icon(node('span'), 'calendar'), node('span', monthLabel(key)),
-      node('small', remoteMonths.includes(key) ? 'Drive' : 'This browser'));
+      node('small', remoteMonths.includes(key) || state.months[key]?.revision ? 'Drive' : 'Draft'));
     button.addEventListener('click', () => {
       $('monthDialog').close();
-      if (key === month && state.folder && !state.months[key]?.dirty) void restoreMonth(key);
+      if (key === month && driveClient && !state.months[key]?.dirty) void restoreMonth(key);
       else void selectMonth(key);
     });
     return button;
@@ -330,16 +338,21 @@ function renderHistory() {
 }
 
 async function loadHistory(more = false) {
-  const folder = state.folder;
-  if (!folder) return;
+  const client = driveClient;
+  if (!client || reconnect) return;
+  $('moreMonths').disabled = true;
   try {
-    const result = await drive('months', { token: more ? remoteToken : null }, folder);
-    if (state.folder?.id !== folder.id) return;
+    const folder = await client.getFolder();
+    if (!folder || driveClient !== client) return;
+    const result = await client.listMonths(folder.id, more ? remoteToken : null);
+    if (driveClient !== client) return;
     remoteMonths = more ? [...remoteMonths, ...result.months] : result.months;
     remoteToken = result.next;
     renderHistory();
   } catch (error) {
-    if ($('monthDialog').open) $('monthHistory').append(node('small', error.message, 'field-note'));
+    if (driveClient === client && $('monthDialog').open) $('monthHistory').append(node('small', error.message, 'field-note'));
+  } finally {
+    $('moreMonths').disabled = false;
   }
 }
 
@@ -364,7 +377,7 @@ function fillCategories(type, selected) {
 }
 
 function openEntry(entry) {
-  startTracking();
+  if (!startTracking()) return;
   const record = current();
   if (!entry && record.entries.length >= 500) {
     announce('This month has reached 500 entries.', false);
@@ -427,7 +440,7 @@ $('deleteEntry').addEventListener('click', () => {
 const planForm = $('planForm');
 $('currencySelect').replaceChildren(...currencies.map(currency => new Option(currency, currency)));
 $('planSettings').addEventListener('click', () => {
-  startTracking();
+  if (!startTracking()) return;
   const record = current();
   const { essentials, emergency, debt, currency } = planForm.elements;
   essentials.value = record.priorities.essentials ? (record.priorities.essentials / 10 ** decimalPlaces(record.currency)).toFixed(decimalPlaces(record.currency)) : '';
@@ -495,103 +508,140 @@ $('export').addEventListener('click', () => {
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 });
 
-async function drive(action, args, folder = state.folder) {
-  const response = await fetch('/api/drive', {
-    method: 'POST', headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ action, folderId: folder?.id, folderName: folder?.name, ...args }),
-  }).catch(() => null);
-  const result = await response?.json().catch(() => null);
-  if (result?.status === 'success') return result;
-  throw Object.assign(new Error(result?.message ?? 'The Drive request did not finish. Check your connection and try again.'), result ?? {});
-}
-
-function showDriveStatus(label, connect) {
-  $('driveStatus').textContent = label;
-  $('driveConnect').hidden = !connect;
-  if (connect) $('driveConnect').href = connect;
-}
-
 function updateDriveDialog() {
   const folder = state.folder;
   const display = $('selectedFolder');
-  display.hidden = !folder;
-  if (folder) {
+  const connected = Boolean(driveClient);
+  const busy = driveBusy || accountBusy;
+  display.hidden = !connected;
+  if (connected) {
+    display.replaceChildren(node('div', 'Google account'), node('strong', driveClient.profile.email));
+    if (folder) {
+      const folderLink = node('a', 'Open Monthwell folder');
+      folderLink.href = folder.url;
+      folderLink.target = '_blank';
+      folderLink.rel = 'noopener';
+      display.append(node('br'), folderLink);
+    }
     const monthState = state.months[month];
-    const title = node('strong', folder.name);
-    display.replaceChildren(node('div', 'Selected folder'), title);
-    if (folder.shared) display.append(node('div', 'Shared folder · files use its sharing settings'));
-    if (monthState?.folderId === folder.id && monthState.url) {
-      const link = node('a', 'Open ' + monthLabel(month) + ' spreadsheet');
+    if (monthState?.url) {
+      const link = node('a', 'Open ' + monthLabel(month) + ' report');
       link.href = monthState.url;
       link.target = '_blank';
       link.rel = 'noopener';
       display.append(node('br'), link);
     }
+  } else {
+    display.replaceChildren();
   }
-  $('loadDrive').disabled = !folder || driveBusy;
-  $('saveDrive').disabled = !folder || driveBusy || !state.started;
-  $('saveDrive').title = state.started ? 'Save this month’s data to the selected folder' : 'Start tracking your own transactions first';
-  $('folderSearch').querySelector('button').disabled = driveBusy;
-  $('moreFolders').hidden = !folderToken;
-  $('moreFolders').disabled = driveBusy;
+  $('driveConnect').hidden = !googleClientId;
+  $('driveConnect').disabled = !googleProvider || busy;
+  $('driveConnect').textContent = !connected ? 'Connect Google Drive' : reconnect ? 'Reconnect Google' : 'Switch Google account';
+  $('signOut').hidden = !connected;
+  $('signOut').disabled = busy;
+  $('loadDrive').disabled = !folder || busy || reconnect;
+  $('saveDrive').disabled = !connected || busy || reconnect || !state.months[month]?.record;
 }
 
-async function loadFolders(more = false) {
-  if (driveBusy) return;
-  driveBusy = true;
-  if (!more) {
-    folderToken = null;
-    $('folderList').replaceChildren();
-  }
-  showDriveStatus('Finding your folders…');
-  updateDriveDialog();
-  try {
-    const page = await drive('folders', { query: folderQuery, token: more ? folderToken : null });
-    folderToken = page.next;
-    showDriveStatus(!more && !page.folders.length ? 'No folders found. Create a folder in Google Drive or try another search.' : 'Choose the folder for your monthly records.');
-    for (const folder of page.folders) {
-      const button = node('button');
-      button.type = 'button';
-      button.append(icon(node('span'), 'folder'), node('span', folder.name));
-      if (folder.shared) button.append(node('small', 'Shared'));
-      button.addEventListener('click', () => {
-        if (driveBusy) return;
-        state.folder = folder;
-        remoteMonths = [];
-        remoteToken = null;
-        persist();
-        renderDriveLabel();
-        updateDriveDialog();
-        showDriveStatus('Folder selected. Save or load ' + monthLabel(month) + '.');
-      });
-      $('folderList').append(button);
-    }
-  } catch (error) {
-    showDriveStatus(error.message, error.connect);
-  } finally {
-    driveBusy = false;
+function showDriveStatus(label) {
+  $('driveStatus').textContent = label;
+}
+
+function showDriveError(error) {
+  if (error.status === 'reauthentication_required') reconnect = true;
+  showDriveStatus(error.message);
+  renderDriveLabel();
+}
+
+function prepareGoogleProvider() {
+  if (googleProvider || providerPromise || !googleClientId) return;
+  providerError = '';
+  providerPromise = loadGoogleProvider(googleClientId).then(provider => {
+    googleProvider = provider;
+    if (!driveClient) showDriveStatus('Use your own Google account to save monthly reports.');
+  }).catch(error => {
+    providerError = error.message;
+    showDriveStatus(providerError);
+  }).finally(() => {
+    providerPromise = null;
     updateDriveDialog();
-  }
+  });
 }
 
 function openDrive() {
   if ($('driveDialog').open) return;
+  const folder = state.folder;
+  const note = driveClient
+    ? reconnect ? 'Your Google session expired. Reconnect to save or load a report.'
+      : folder ? 'Save or load the report for ' + monthLabel(month) + '.'
+        : 'Your first save creates a Monthwell folder in your Google Drive.'
+    : !googleClientId ? 'Google account setup is pending.'
+      : googleProvider ? 'Use your own Google account to save monthly reports.'
+        : providerError || 'Loading Google sign-in…';
+  showDriveStatus(note);
   $('driveDialog').showModal();
+  prepareGoogleProvider();
   updateDriveDialog();
-  void loadFolders();
 }
 for (const id of ['openDrive', 'headerDrive', 'footerDrive']) $(id).addEventListener('click', openDrive);
 
-$('folderSearch').addEventListener('submit', event => {
-  event.preventDefault();
-  folderQuery = event.currentTarget.elements.query.value.trim();
-  void loadFolders();
+$('driveConnect').addEventListener('click', async () => {
+  if (accountBusy || driveBusy || !googleProvider) return;
+  accountBusy = true;
+  showDriveStatus('Choose your Google account…');
+  updateDriveDialog();
+  renderDriveLabel();
+  try {
+    const credentials = await authorizeGoogle(googleProvider, googleClientId);
+    const next = await createGoogleDrive(credentials);
+    const changed = Boolean(driveClient && driveClient.profile.id !== next.profile.id);
+    if (changed && hasDrafts() && !window.confirm('Switch Google accounts and discard this account’s unsaved changes?')) {
+      showDriveStatus('Account switch cancelled. Save your drafts before switching.');
+      return;
+    }
+    if (changed || !driveClient) {
+      state = freshState();
+      remoteMonths = [];
+      remoteToken = null;
+    }
+    driveClient = next;
+    reconnect = false;
+    state.started = true;
+    announce('');
+    render();
+    showDriveStatus('Checking your Monthwell folder…');
+    const folder = await next.getFolder();
+    state.folder = folder;
+    if (folder && !state.months[month]?.dirty) await restoreMonth(month, false, true);
+    else showDriveStatus(folder
+      ? 'Save the report for ' + monthLabel(month) + '.'
+      : 'Your first save creates a Monthwell folder in your Google Drive.');
+  } catch (error) {
+    showDriveError(error);
+  } finally {
+    accountBusy = false;
+    updateDriveDialog();
+    renderDriveLabel();
+  }
 });
-$('moreFolders').addEventListener('click', () => { void loadFolders(true); });
 
-async function restoreMonth(key, explicit = false) {
-  const folder = state.folder;
-  if (!folder || (explicit && driveBusy)) return;
+$('signOut').addEventListener('click', () => {
+  if (!driveClient || driveBusy || accountBusy) return;
+  if (hasDrafts() && !window.confirm('Sign out and discard this account’s unsaved changes?')) return;
+  driveClient = null;
+  reconnect = false;
+  state = freshState();
+  remoteMonths = [];
+  remoteToken = null;
+  $('filter').value = 'all';
+  $('driveDialog').close();
+  render();
+  announce('Signed out of Monthwell.');
+});
+
+async function restoreMonth(key, explicit = false, initial = false) {
+  const client = driveClient;
+  if (!client || reconnect || (explicit && (driveBusy || accountBusy))) return;
   const prior = state.months[key];
   if (prior?.dirty && !explicit) return;
   if (explicit && prior?.dirty && !window.confirm('Load the Drive copy and replace the unsaved changes for ' + monthLabel(key) + '?')) return;
@@ -601,52 +651,57 @@ async function restoreMonth(key, explicit = false) {
     updateDriveDialog();
   }
   try {
-    const result = await drive('load', { month: key }, folder);
-    if (folder.id !== state.folder?.id || state.months[key] !== prior) return;
-    if (!result.record) {
-      if (explicit) showDriveStatus('No saved record for ' + monthLabel(key) + ' in this folder.');
+    const folder = await client.getFolder();
+    if (driveClient !== client) return;
+    state.folder = folder;
+    const result = folder ? await loadReport(client, folder, key) : null;
+    if (driveClient !== client || state.months[key] !== prior) return;
+    if (!result?.record) {
+      if (explicit || initial) showDriveStatus('No saved report for ' + monthLabel(key) + ' in your Drive.');
       return;
     }
-    if (!validateMonth(result.record, key)) throw new Error('This Drive record could not be read.');
-    state.started = true;
-    state.months[key] = { record: result.record, revision: result.revision, folderId: folder.id, url: result.url, dirty: false };
-    persist();
+    if (Object.keys(state.months).length === 0) state.currency = result.record.currency;
+    state.months[key] = { record: result.record, revision: result.revision, url: result.url, dirty: false };
     if (month === key) render();
-    if (explicit) showDriveStatus('Loaded ' + monthLabel(key) + ' from Drive.');
+    if (explicit || initial) showDriveStatus('Loaded ' + monthLabel(key) + ' from Drive.');
   } catch (error) {
-    if (explicit) showDriveStatus(error.message, error.connect);
-    else if (month === key && folder.id === state.folder?.id) announce(error.message, false);
-  } finally {
-    if (explicit) {
-      driveBusy = false;
-      updateDriveDialog();
+    if (driveClient !== client) return;
+    if (explicit || initial) showDriveError(error);
+    else {
+      if (error.status === 'reauthentication_required') {
+        reconnect = true;
+        renderDriveLabel();
+      }
+      if (month === key) announce(error.message, false);
     }
+  } finally {
+    if (explicit) driveBusy = false;
+    updateDriveDialog();
   }
 }
 
 $('loadDrive').addEventListener('click', () => { void restoreMonth(month, true); });
 $('saveDrive').addEventListener('click', async () => {
-  if (driveBusy || !state.folder || !state.started) return;
+  if (driveBusy || accountBusy || !driveClient || reconnect || !state.months[month]?.record) return;
+  const client = driveClient;
   const key = month;
-  const folder = state.folder;
   const prior = state.months[key];
-  const record = current();
-  const baseRevision = prior?.folderId === folder.id ? prior.revision : null;
   driveBusy = true;
   showDriveStatus('Saving ' + monthLabel(key) + '…');
   updateDriveDialog();
   try {
-    const result = await drive('save', { month: key, record, baseRevision }, folder);
+    const result = await saveReport(client, prior.record, prior.revision);
+    if (driveClient !== client) return;
+    state.folder = result.folder;
     const latest = state.months[key];
     state.months[key] = {
-      record: latest?.record ?? record, folderId: folder.id, revision: result.revision, url: result.url, dirty: latest !== prior,
+      record: latest.record, revision: result.revision, url: result.url, dirty: latest !== prior,
     };
-    persist();
     renderDriveLabel();
     showDriveStatus(latest === prior ? 'Saved ' + monthLabel(key) + ' to Google Drive.' : 'Saved the earlier version. Save again to include your latest edits.');
     announce(monthLabel(key) + ' saved to Google Drive.');
   } catch (error) {
-    showDriveStatus(error.message, error.connect);
+    if (driveClient === client) showDriveError(error);
   } finally {
     driveBusy = false;
     updateDriveDialog();
@@ -654,7 +709,4 @@ $('saveDrive').addEventListener('click', async () => {
 });
 
 render();
-if (new URLSearchParams(location.search).has('drive')) {
-  history.replaceState(null, '', location.pathname);
-  openDrive();
-}
+prepareGoogleProvider();

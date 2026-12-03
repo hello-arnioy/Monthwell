@@ -179,20 +179,21 @@ dialog::backdrop { background: #1a342974; }
 .dialog-top h2 { font-size: 1.34rem; line-height: 1.15; letter-spacing: -.045em; }
 .dialog-top p { color: var(--muted); font-size: .875rem; margin-top: .28rem; line-height: 1.45; }
 .dialog-fields { display: grid; gap: .8rem; padding: .95rem 1.12rem; }
-.dialog-fields label, .folder-search label { display: grid; gap: .31rem; font-size: .875rem; font-weight: 650; min-width: 0; }
+.dialog-fields label { display: grid; gap: .31rem; font-size: .875rem; font-weight: 650; min-width: 0; }
 .dialog-fields input, .dialog-fields select { width: 100%; min-width: 0; }
-.fields-grid, .folder-search { display: grid; grid-template-columns: 1fr 1fr; gap: .55rem; }
-.folder-search { grid-template-columns: minmax(0,1fr) auto; align-items: end; }
+.fields-grid { display: grid; grid-template-columns: 1fr 1fr; gap: .55rem; }
+.account-actions { display: flex; flex-wrap: wrap; align-items: center; gap: .65rem; }
+.account-actions:empty { display: none; }
 .dialog-actions { display: flex; justify-content: flex-end; flex-wrap: wrap; gap: .45rem; padding: .74rem 1.12rem; background: #fbfcfa; border-top: 1px solid var(--border); }
 .field-note, .drive-status { font-size: .875rem; line-height: 1.45; color: var(--muted); }
 .dialog-error { font-size: .875rem; color: #932f2a; }
 .folder-current { border-radius: .55rem; padding: .63rem .68rem; background: var(--soft); font-size: .875rem; line-height: 1.55; overflow-wrap: anywhere; }
 .folder-current a { font-weight: 650; }
-.folder-list, #monthHistory, #compareRows { display: grid; gap: .35rem; }
-.folder-list button, #monthHistory button { display: flex; align-items: center; gap: .47rem; min-width: 0; border: 1px solid var(--border); border-radius: .45rem; padding: .53rem .6rem; background: white; text-align: left; font-size: .875rem; }
-.folder-list button:hover, #monthHistory button:hover { background: var(--soft); }
-.folder-list button span, #monthHistory button span { overflow-wrap: anywhere; }
-.folder-list button small, #monthHistory button small { margin-left: auto; color: var(--muted); }
+#monthHistory, #compareRows { display: grid; gap: .35rem; }
+#monthHistory button { display: flex; align-items: center; gap: .47rem; min-width: 0; border: 1px solid var(--border); border-radius: .45rem; padding: .53rem .6rem; background: white; text-align: left; font-size: .875rem; }
+#monthHistory button:hover { background: var(--soft); }
+#monthHistory button span { overflow-wrap: anywhere; }
+#monthHistory button small { margin-left: auto; color: var(--muted); }
 .comparison { display: grid; gap: .22rem; border: 1px solid var(--border); border-radius: .5rem; padding: .65rem; }
 .comparison strong { color: var(--deep); }
 .comparison small { color: var(--muted); line-height: 1.42; }
@@ -253,3 +254,7 @@ dialog::backdrop { background: #1a342974; }
   .table-controls .button { width: 2.5rem; font-size: 0; }
   .panel-top p { font-size: .81rem; }
 }
+
+.privacy { max-width: 47rem; margin: 3rem auto; padding: 2rem; line-height: 1.6; }
+.privacy h1 { margin-block: 1rem; }
+.privacy h2 { margin-block: 1rem .2rem; }

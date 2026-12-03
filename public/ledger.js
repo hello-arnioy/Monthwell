@@ -1,0 +1,117 @@
+import { decimalPlaces, validateMonth, summarize, recommend } from './budget.js';
+
+const PREFIX = 'Monthwell · ';
+const MARKER = 'Monthwell monthly ledger v1';
+const DRIVE_ID = /^[A-Za-z0-9_-]{3,160}$/;
+const urlFor = id => 'https://docs.google.com/spreadsheets/d/' + id + '/edit';
+
+class LedgerError extends Error {
+  constructor(message, status = 'invalid_month') {
+    super(message);
+    this.status = status;
+  }
+}
+
+async function readMonth(drive, id, month) {
+  const sheet = await drive.sheetInfo(id);
+  const data = await drive.readCells(id, sheet.title);
+  const values = data.values;
+  if ((values == null && typeof data.range !== 'string') || (values != null && !Array.isArray(values))) throw new LedgerError('The monthly spreadsheet returned unreadable rows.');
+  if (!values?.length) return { ...sheet, record: null, revision: null, rows: 0 };
+  if (values[0]?.[0] !== MARKER) throw new LedgerError('This report’s first row was changed. Open the spreadsheet to review it.');
+  const [, savedMonth, currency, revision] = values[0];
+  const [, essentials, emergency, debt] = values[1] ?? [];
+  const record = { month: savedMonth, currency, priorities: { essentials: Number(essentials), emergency, debt }, entries: [] };
+  for (const row of values.slice(8)) {
+    if (!row.some(cell => cell !== '' && cell != null)) continue;
+    const [date, name, type, category, amount, entryId] = row;
+    const minor = Math.round(Number(amount) * 10 ** decimalPlaces(currency));
+    record.entries.push({ id: entryId, date, name, type, category, amount: minor });
+  }
+  if (!validateMonth(record, month) || typeof revision !== 'string') {
+    throw new LedgerError('The monthly sheet was changed and its rows could not be read. Review the spreadsheet before saving.');
+  }
+  return { ...sheet, record, revision: await recordRevision(record), rows: values.length };
+}
+
+function sheetRows(record, revision) {
+  const totals = summarize(record.entries);
+  const plan = recommend(totals, record.priorities);
+  const amount = cents => cents / 10 ** decimalPlaces(record.currency);
+  return [
+    [MARKER, record.month, record.currency, revision],
+    ['Priorities', record.priorities.essentials, record.priorities.emergency, record.priorities.debt],
+    [],
+    ['Take-home income', 'Expenses', 'Saved & invested', 'Unallocated', 'Investment target'],
+    [amount(totals.income), amount(totals.expenses), amount(totals.savings), amount(totals.balance), amount(plan.investment)],
+    ['Suggested rule', plan.percentages.join(' / '), plan.title],
+    [],
+    ['Date', 'Description', 'Type', 'Category', 'Amount', 'Entry ID'],
+    ...record.entries.map(e => [e.date, e.name, e.type, e.category, amount(e.amount), e.id]),
+  ];
+}
+
+function writeRequests(sheet, rows, currency) {
+  const cell = value => ({ userEnteredValue: typeof value === 'number' ? { numberValue: value } : { stringValue: value } });
+  const range = (startRowIndex, endRowIndex, startColumnIndex, endColumnIndex) => ({ sheetId: sheet.sheetId, startRowIndex, endRowIndex, startColumnIndex, endColumnIndex });
+  const dark = { red: 0.08, green: 0.20, blue: 0.15 };
+  const white = { red: 1, green: 1, blue: 1 };
+  const header = row => ({ repeatCell: { range: range(row, row + 1, 0, 6), cell: { userEnteredFormat: { backgroundColor: dark, textFormat: { bold: true, foregroundColor: white } } }, fields: 'userEnteredFormat(backgroundColor,textFormat)' } });
+  const width = (startIndex, endIndex, pixelSize) => ({ updateDimensionProperties: { range: { sheetId: sheet.sheetId, dimension: 'COLUMNS', startIndex, endIndex }, properties: { pixelSize }, fields: 'pixelSize' } });
+  const monetary = target => ({ repeatCell: { range: target, cell: { userEnteredFormat: { numberFormat: { type: 'NUMBER', pattern: decimalPlaces(currency) ? '#,##0.00' : '#,##0' } } }, fields: 'userEnteredFormat.numberFormat' } });
+  return [
+    { updateCells: {
+      range: range(0, Math.max(rows.length, sheet.rows), 0, 6),
+      rows: rows.map(row => ({ values: row.map(cell) })),
+      fields: 'userEnteredValue',
+    }},
+    header(0), header(3), header(7),
+    width(0, 1, 220), width(1, 2, 250), width(2, 6, 145),
+    monetary(range(4, 5, 0, 5)),
+    monetary(range(8, Math.max(9, rows.length), 4, 5)),
+  ];
+}
+
+async function recordRevision(record) {
+  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(JSON.stringify(record)));
+  return 'v1-' + Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, '0')).join('');
+}
+
+
+export async function loadReport(drive, folder, month) {
+  const id = await drive.findMonth(folder.id, month);
+  if (!id) return { record: null, revision: null };
+  const saved = await readMonth(drive, id, month);
+  return { record: saved.record, revision: saved.revision, url: urlFor(id) };
+}
+
+export async function saveReport(drive, record, baseRevision) {
+  const { month, currency, priorities } = record;
+  if (!validateMonth(record, month)) throw new LedgerError('Review your entries and try saving again.');
+  const normalized = { month, currency, priorities: {
+    essentials: priorities.essentials, emergency: priorities.emergency, debt: priorities.debt,
+  }, entries: record.entries.map(({ id, date, name, type, category, amount }) => ({ id, date, name, type, category, amount })) };
+  const revision = await recordRevision(normalized);
+  const save = async () => {
+    const folder = await drive.getFolder(true);
+    let id = await drive.findMonth(folder.id, month);
+    let current;
+    if (id) {
+      current = await readMonth(drive, id, month);
+      if (current.revision === revision) return { folder, revision, url: urlFor(id) };
+      if (current.revision !== (baseRevision ?? null)) {
+        throw new LedgerError('The Drive copy changed. Export your draft or load the latest copy.', 'conflict');
+      }
+    } else {
+      if (baseRevision) throw new LedgerError('The saved spreadsheet is missing. Check your Monthwell folder before saving.', 'conflict');
+      id = await drive.createMonth(folder.id, month, PREFIX + month);
+      if (!DRIVE_ID.test(id ?? '')) throw new LedgerError('Drive did not confirm the spreadsheet. Check your Monthwell folder before trying again.');
+      current = { ...await drive.sheetInfo(id), rows: 0 };
+    }
+    await drive.writeCells(id, writeRequests(current, sheetRows(normalized, revision), normalized.currency));
+    return { folder, revision, url: urlFor(id) };
+  };
+  return globalThis.navigator?.locks?.request
+    ? navigator.locks.request('monthwell:' + drive.profile.id, save)
+    : save();
+}

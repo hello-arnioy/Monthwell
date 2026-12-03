@@ -1,7 +1,13 @@
 # Monthwell
 
-Monthwell tracks take-home income, essential and discretionary spending, savings, and investment contributions. Its monthly budget starts with a 50/30/20 split and adapts to essential costs, emergency savings, and high-interest debt. The dashboard also compares actual entries with the suggested targets.
+Open the app and choose **Connect Google**. Choose a Google account and grant access to the files Monthwell creates. On the first **Save month**, Monthwell creates a private **Monthwell** folder under My Drive. Each report is saved as a Google Sheet named `Monthwell · YYYY-MM`. Use the month selector to reopen reports. Drafts stay in the active tab until you save, and they clear when you sign out or switch accounts.
 
-In the hosted app, select **Connect Drive**, choose a folder you own, then select **Save month**. A spreadsheet named `Monthwell · YYYY-MM` holds the totals, suggested rule, and transaction ledger. Reopen a month using the month selector or **Load from Drive**. The browser holds a local draft and can export the transactions as CSV. BDT is the initial currency, and you can change it in **Budget inputs** before entering transactions.
+Budget calculations use take-home income, essential spending, discretionary spending, emergency savings and high-interest debt. The initial currency is BDT. Change it in **Budget inputs** before entering transactions.
 
-For development, run `node scripts/preview.mjs` and open the printed address. Drive access is supplied by the private hosted site through the visitor’s connection. Run `node scripts/build.mjs` to build and validate the deployment bundle.
+## Google setup
+
+In a Google Cloud project, enable **Google Drive API** and **Google Sheets API**. Set up the Google Auth Platform consent screen for an external audience. The app requests only `openid`, `email` and `https://www.googleapis.com/auth/drive.file`. Create a **Web application** OAuth client and add the public site origin under **Authorized JavaScript origins**. The app uses Google’s browser token flow, so it requires neither a redirect URI nor a client secret.
+
+Set the public client ID in the Sites runtime as `GOOGLE_OAUTH_CLIENT_ID` and deploy. Use **In production** on the consent screen for general availability, and complete Google’s branding and domain verification where required. Use the public `/privacy` URL for the privacy policy.
+
+For development, run `node scripts/preview.mjs`. To test real Google sign-in locally, register the local origin with a separate development client. Run `node scripts/build.mjs` to validate the deployment bundle.

@@ -12,7 +12,7 @@ createServer(async (request, response) => {
     const body = Buffer.concat(chunks);
     const result = await worker.fetch(new Request(origin + request.url, {
       method: request.method, headers: request.headers, ...(body.length ? { body } : {}),
-    }), {}, {});
+    }), { GOOGLE_OAUTH_CLIENT_ID: process.env.GOOGLE_OAUTH_CLIENT_ID });
     response.writeHead(result.status, Object.fromEntries(result.headers));
     response.end(Buffer.from(await result.arrayBuffer()));
   } catch {
