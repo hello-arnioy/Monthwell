@@ -16,6 +16,8 @@ const paths = {
   '/balances.js': ['text/javascript; charset=utf-8', 'balances.js'],
   '/balances-view.js': ['text/javascript; charset=utf-8', 'balances-view.js'],
   '/prize-bonds.js': ['text/javascript; charset=utf-8', 'prize-bonds.js'],
+  '/prize-bond-draws.js': ['text/javascript; charset=utf-8', 'prize-bond-draws.js'],
+  '/prize-bonds-view.js': ['text/javascript; charset=utf-8', 'prize-bonds-view.js'],
   '/privacy': ['text/html; charset=utf-8', 'privacy.html'],
   '/fonts/plus-jakarta-sans.woff2': ['font/woff2', 'fonts/plus-jakarta-sans.woff2'],
   '/fonts/plus-jakarta-sans-OFL.txt': ['text/plain; charset=utf-8', 'fonts/plus-jakarta-sans-OFL.txt'],

@@ -1,6 +1,6 @@
 import { currencies, decimalPlaces, minorUnits } from './budget.js';
-import { balanceAmount, balanceTotals, balanceTypes, bondValue, changeDpsPayment, dpsDue, loadBalances, saveBalances, validBalance } from './balances.js';
-import { bondDigits, scanPrizeBond } from './prize-bonds.js';
+import { balanceAmount, balanceTotals, balanceTypes, changeDpsPayment, dpsDue, loadBalances, saveBalances, validBalance } from './balances.js';
+import { setupPrizeBonds } from './prize-bonds-view.js';
 import { newEntryId } from './ids.js';
 
 const sampleBalances = [
@@ -30,7 +30,6 @@ export function setupBalanceView({ $, node, icon, money, openDrive, driveStatus,
   let entryId;
   let confirmingDelete;
   let paymentId;
-  let scanRequest = 0;
   const paymentDialog = $('dpsDialog');
   const paymentForm = $('dpsForm');
   const tabs = [...view.querySelectorAll('[data-balance-tab]')];
@@ -57,11 +56,18 @@ export function setupBalanceView({ $, node, icon, money, openDrive, driveStatus,
     });
   }
 
+  const prizeBonds = setupPrizeBonds({
+    $, node, icon, money, openDrive, driveStatus, persist,
+    readSession: () => session,
+    createId: () => newEntryId(),
+  });
+
   function connect(drive) {
+    const clearBondDraft = Boolean(session?.drive) || !drive;
     session = { drive, entries: [], revision: null, loaded: false, loading: false, saving: false, error: '' };
     editing = null;
     paymentId = null;
-    scanRequest++;
+    prizeBonds.reset(clearBondDraft);
     if (dialog.open) dialog.close();
     if (paymentDialog.open) paymentDialog.close();
     for (const id of [...Object.values(listIds), 'debtBalanceTotal', 'installmentTotal', 'savingsBalanceTotal']) {
@@ -105,7 +111,6 @@ export function setupBalanceView({ $, node, icon, money, openDrive, driveStatus,
     if (entry.monthly > 0 && (entry.kind === 'savings' || entry.balance > 0)) {
       notes.push(formatted(entry, entry.monthly) + (entry.kind === 'savings' ? ' monthly deposit' : ' / month'));
     }
-    if (entry.type === 'prizebond') notes.push(entry.series + ' ' + entry.serial);
     if (entry.date && (entry.kind === 'savings' || entry.balance > 0)) {
       notes.push((entry.kind === 'debt' ? 'Due ' : 'Matures ') + dateFormat.format(new Date(entry.date + 'T00:00:00Z')));
     }
@@ -188,11 +193,12 @@ export function setupBalanceView({ $, node, icon, money, openDrive, driveStatus,
       renderAmount('savingsBalanceTotal', totals.savings, currency);
     }
     for (const [group, id] of Object.entries(listIds)) {
-      const entriesInGroup = data.filter(entry => entry.kind === group).sort((a, b) => a.name.localeCompare(b.name));
+      const entriesInGroup = data.filter(entry => entry.kind === group && entry.type !== 'prizebond').sort((a, b) => a.name.localeCompare(b.name));
       addButtons[group].disabled = disabled;
       $(id).replaceChildren(...entriesInGroup.map(entry => renderEntry(entry, disabled)));
       $(id + 'Empty').hidden = !available || entriesInGroup.length > 0;
     }
+    prizeBonds.render();
   }
 
   async function refresh() {
@@ -217,17 +223,13 @@ export function setupBalanceView({ $, node, icon, money, openDrive, driveStatus,
     const debt = kind === 'debt';
     const fields = form.elements;
     const type = fields.type.value;
-    const bond = type === 'prizebond';
     const dps = type === 'dps';
     const showMonthly = debt || dps;
     const showDate = debt || dps || type === 'fdr';
-    if (bond) fields.currency.value = 'BDT';
     const precision = decimalPlaces(fields.currency.value);
     for (const field of [fields.balance, fields.monthly]) field.placeholder = precision ? '0.00' : '0';
-    $('balanceNameField').hidden = fields.name.disabled = bond;
-    $('balanceAmountField').hidden = fields.balance.disabled = bond;
-    fields.currency.disabled = bond || Boolean(editing?.payments?.length);
-    fields.type.disabled = Boolean(editing?.payments?.length) || editing?.type === 'prizebond';
+    fields.currency.disabled = Boolean(editing?.payments?.length);
+    fields.type.disabled = Boolean(editing?.payments?.length);
     $('balanceAmountLabel').textContent = debt ? 'Outstanding balance' : dps ? 'Opening balance before tracked payments' : 'Current balance';
     $('balanceMonthlyLabel').textContent = debt ? (['loan', 'emi'].includes(type) ? 'Monthly installment (EMI)' : 'Monthly repayment') : 'Monthly deposit';
     $('balanceMonthlyNote').textContent = debt ? 'Leave blank if there is no monthly payment.' : 'Monthwell asks you to confirm this amount each month.';
@@ -237,9 +239,6 @@ export function setupBalanceView({ $, node, icon, money, openDrive, driveStatus,
     $('balanceDateField').hidden = fields.date.disabled = !showDate;
     $('balanceStartField').hidden = fields.starts.disabled = !dps;
     fields.starts.required = dps;
-    $('prizeBondFields').hidden = !bond;
-    for (const field of [fields.series, fields.serial]) field.disabled = !bond;
-    $('prizeBondPhoto').disabled = !bond;
   }
 
   function openForm(group, entry) {
@@ -252,7 +251,9 @@ export function setupBalanceView({ $, node, icon, money, openDrive, driveStatus,
     confirmingDelete = false;
     form.reset();
     const fields = form.elements;
-    fields.type.replaceChildren(...Object.entries(balanceTypes[kind]).map(([value, label]) => new Option(label, value)));
+    fields.type.replaceChildren(...Object.entries(balanceTypes[kind])
+      .filter(([value]) => value !== 'prizebond')
+      .map(([value, label]) => new Option(label, value)));
     if (editing) fields.type.value = editing.type;
     fields.currency.value = editing?.currency ?? currency;
     const decimals = decimalPlaces(fields.currency.value);
@@ -262,10 +263,6 @@ export function setupBalanceView({ $, node, icon, money, openDrive, driveStatus,
     fields.monthly.value = editing?.monthly ? (editing.monthly / 10 ** decimals).toFixed(decimals) : '';
     fields.date.value = editing?.date ?? '';
     fields.starts.value = editing?.starts || todayMonth();
-    fields.series.value = editing?.series ?? '';
-    fields.serial.value = editing?.serial ?? '';
-    scanRequest++;
-    $('prizeBondScanNote').textContent = 'Choose a close-up of the series and number, or type them below.';
     $('balanceFormTitle').textContent = (editing ? 'Edit ' : 'Add ') + kind;
     $('balanceFormDescription').textContent = kind === 'debt' ? 'Enter the amount you still owe.' : 'Enter how much you have saved so far.';
     $('balanceAmountLabel').textContent = kind === 'debt' ? 'Outstanding balance' : 'Current balance';
@@ -276,7 +273,7 @@ export function setupBalanceView({ $, node, icon, money, openDrive, driveStatus,
     $('balanceError').hidden = true;
     updateFields();
     dialog.showModal();
-    (fields.name.disabled ? fields.series : fields.name).focus();
+    fields.name.focus();
   }
 
   function showError(message) {
@@ -314,13 +311,9 @@ export function setupBalanceView({ $, node, icon, money, openDrive, driveStatus,
   }
 
   function store(entry) {
-    if (entry?.type === 'prizebond' && session.entries.some(item => item.id !== entry.id && item.type === entry.type &&
-        item.serial === entry.serial && item.series === entry.series)) {
-      return showError('That prize bond is already in your savings.');
-    }
     const entries = editing ? session.entries.flatMap(item => item.id === entryId ? (entry ? [entry] : []) : [item]) :
       [...session.entries, entry];
-    const label = kind === 'debt' ? 'Debt' : entry?.type === 'prizebond' || editing?.type === 'prizebond' ? 'Prize bond' : 'Savings';
+    const label = kind === 'debt' ? 'Debt' : 'Savings';
     void persist(entries, dialog, form, $('balanceError'), entry ? label + ' saved to Google Drive.' : label + ' removed.');
   }
 
@@ -374,30 +367,6 @@ export function setupBalanceView({ $, node, icon, money, openDrive, driveStatus,
   });
   paymentDialog.addEventListener('cancel', event => { if (session.saving) event.preventDefault(); });
   $('deleteDpsPayment').addEventListener('click', () => updatePayment(true));
-  $('prizeBondPhoto').addEventListener('change', async event => {
-    const file = event.target.files?.[0];
-    if (!file) return;
-    const request = ++scanRequest;
-    const note = $('prizeBondScanNote');
-    note.textContent = 'Reading the photo on this device…';
-    try {
-      const matches = await scanPrizeBond(file);
-      if (request !== scanRequest || !dialog.open || form.elements.type.value !== 'prizebond') return;
-      if (matches.length === 1) {
-        form.elements.serial.value = matches[0].serial;
-        if (matches[0].series) form.elements.series.value = matches[0].series;
-        note.textContent = 'Check the series and number against the bond before saving.';
-      } else {
-        note.textContent = matches.length ? 'The photo has several possible numbers. Try a close-up or enter the number manually.' :
-          'The number could not be read. Try a clearer photo or enter it manually.';
-      }
-    } catch (error) {
-      if (request === scanRequest && dialog.open) note.textContent = error.message || 'Could not scan. Enter the number manually.';
-    } finally {
-      if (request === scanRequest) event.target.value = '';
-    }
-  });
-
   for (const [group, button] of Object.entries(addButtons)) button.addEventListener('click', () => openForm(group));
   $('refreshBalances').addEventListener('click', () => { void refresh(); });
   form.elements.type.addEventListener('change', updateFields);
@@ -418,11 +387,6 @@ export function setupBalanceView({ $, node, icon, money, openDrive, driveStatus,
       if (!entry.monthly) return showError('Enter a monthly deposit amount greater than zero.');
       entry.starts = fields.starts.value;
       entry.payments = editing?.payments ?? [];
-    }
-    if (type === 'prizebond') {
-      Object.assign(entry, { name: '৳100 prize bond', balance: bondValue, currency: 'BDT',
-        series: fields.series.value.trim().normalize('NFC').toUpperCase(), serial: bondDigits(fields.serial.value).replace(/\s+/g, '') });
-      if (!validBalance(entry)) return showError('Enter the series and all seven digits as printed on the bond.');
     }
     if (!validBalance(entry)) return showError('Check the name, amounts, and the start or maturity dates.');
     store(entry);

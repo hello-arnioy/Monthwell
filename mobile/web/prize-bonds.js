@@ -6,18 +6,34 @@ export function bondDigits(text) {
   return String(text).normalize('NFKC').replace(/[০-৯]/g, digit => bengaliDigits.indexOf(digit)).trim();
 }
 
+export function parseBondNumber(text) {
+  const number = bondDigits(text).replace(/\s/g, '');
+  return /^\d{7}$/.test(number) && number !== '0000000' ? number : '';
+}
+
+function prefixSeries(text) {
+  const result = text.match(/(?:^|[^\p{L}\p{N}\p{M}])([ক-হ]{2,4}|[ক-হ][ \t][ক-হ]|[A-Z]{2,4})[ \t:.-]*$/iu);
+  const series = result?.[1].replace(/\s/g, '').toUpperCase() ?? '';
+  return ['NO', 'BDT', 'TAKA', 'TK'].includes(series) ? '' : series;
+}
+
 export function prizeBondCandidates(text) {
-  const result = new Map();
-  for (const line of bondDigits(text).split(/\r?\n/)) {
-    const pattern = /(?:^|[^0-9])(?:(?<series>[\u0995-\u09B9]{2,4}|[A-Z]{2,4})[\s:.-]*)?(?<serial>\d(?:[ \t]?\d){6})(?![ \t]?\d)/giu;
+  const lines = bondDigits(text).split(/\r?\n/);
+  const candidates = new Map();
+  for (const [index, line] of lines.entries()) {
+    const pattern = /(?:^|[^0-9])(\d(?:[ \t]?\d){6})(?![ \t]?\d)/g;
     for (const match of line.matchAll(pattern)) {
-      const serial = match.groups.serial.replace(/\s/g, '');
-      if (serial === '0000000') continue;
-      const series = match.groups.series?.toUpperCase() ?? '';
-      if (!result.has(serial) || series) result.set(serial, { series, serial });
+      const serial = parseBondNumber(match[1]);
+      if (!serial) continue;
+      const start = match.index + match[0].indexOf(match[1]);
+      const prefix = line.slice(0, start);
+      const previous = lines[index - 1]?.trim() ?? '';
+      const series = prefixSeries(prefix) || (!prefix.trim() && /^(?:[ক-হ]{2,4}|[ক-হ][ \t][ক-হ]|[A-Z]{2,4})$/iu.test(previous) ? prefixSeries(previous) : '');
+      candidates.set(series + ':' + serial, { series, serial });
     }
   }
-  return [...result.values()];
+  const paired = new Set([...candidates.values()].filter(item => item.series).map(item => item.serial));
+  return [...candidates.values()].filter(item => item.series || !paired.has(item.serial));
 }
 
 function loadEngine() {
@@ -48,7 +64,9 @@ function loadEngine() {
 }
 
 export async function scanPrizeBond(file) {
-  if (!/^image\/(?:jpeg|png|webp|bmp|gif|heic|heif)$/i.test(file.type) || file.size > 12 * 1024 * 1024) {
+  const photo = /^image\/(?:jpeg|png|webp|bmp|gif|heic|heif)$/i.test(file.type) ||
+    (!file.type && /\.(?:jpe?g|png|webp|bmp|gif|heic|heif)$/i.test(file.name ?? ''));
+  if (!photo || file.size > 12 * 1024 * 1024) {
     throw new Error('Choose a supported photo up to 12 MB, or enter the number manually.');
   }
   const { createWorker } = await loadEngine();
@@ -56,14 +74,20 @@ export async function scanPrizeBond(file) {
   let timer;
   let cancelled = false;
   const recognition = (async () => {
-    worker = await createWorker(['ben', 'eng'], 1, {
+    worker = await createWorker('ben', 1, {
       workerPath: ocrSource + 'worker.min.js',
       corePath: 'https://cdn.jsdelivr.net/npm/tesseract.js-core@6.0.0',
       errorHandler() {},
     });
     if (cancelled) return [];
     const { data } = await worker.recognize(file);
-    return prizeBondCandidates(data.text);
+    const bengali = prizeBondCandidates(data.text);
+    if (bengali.some(match => /^[ক-হ]+$/u.test(match.series))) return bengali;
+    if (cancelled) return bengali;
+    await worker.reinitialize(['ben', 'eng']);
+    if (cancelled) return bengali;
+    const alternate = prizeBondCandidates((await worker.recognize(file)).data.text);
+    return alternate.some(match => match.series) || !bengali.length ? alternate : bengali;
   })();
   try {
     return await Promise.race([recognition, new Promise((_, reject) => {

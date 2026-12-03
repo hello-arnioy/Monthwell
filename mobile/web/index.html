@@ -143,6 +143,7 @@
       <div class="balance-tabs" role="tablist" aria-label="Debt and savings lists">
         <button id="balancesDebtTab" class="balance-tab" type="button" role="tab" aria-selected="true" aria-controls="balancesDebtPanel" data-balance-tab="debt">Debts</button>
         <button id="balancesSavingsTab" class="balance-tab" type="button" role="tab" tabindex="-1" aria-selected="false" aria-controls="balancesSavingsPanel" data-balance-tab="savings">Savings</button>
+        <button id="balancesBondsTab" class="balance-tab" type="button" role="tab" tabindex="-1" aria-selected="false" aria-controls="balancesBondsPanel" data-balance-tab="bonds">৳100 Prize Bonds</button>
       </div>
       <div class="balance-lists">
         <article id="balancesDebtPanel" class="panel balance-panel" role="tabpanel" aria-labelledby="balancesDebtTab" tabindex="0">
@@ -151,10 +152,41 @@
           <p id="debtBalancesEmpty" class="balance-empty" hidden>No debts, dues, or loans recorded.</p>
         </article>
         <article id="balancesSavingsPanel" class="panel balance-panel" role="tabpanel" aria-labelledby="balancesSavingsTab" tabindex="0" hidden>
-          <div class="panel-top"><h2 id="savingsListTitle">Savings, DPS, FDR &amp; prize bonds</h2><button class="button primary" id="addSavings" type="button"><span data-icon="plus"></span> Add savings</button></div>
-          <ul class="balance-list" id="savingsBalances" aria-label="Savings, DPS, FDR, and prize bonds"></ul>
-          <p id="savingsBalancesEmpty" class="balance-empty" hidden>No savings or prize bonds recorded.</p>
+          <div class="panel-top"><h2 id="savingsListTitle">Savings, DPS &amp; FDR</h2><button class="button primary" id="addSavings" type="button"><span data-icon="plus"></span> Add savings</button></div>
+          <ul class="balance-list" id="savingsBalances" aria-label="Savings, DPS, and FDR"></ul>
+          <p id="savingsBalancesEmpty" class="balance-empty" hidden>No savings, DPS, or FDR recorded.</p>
         </article>
+
+        <section id="balancesBondsPanel" class="prize-bond-grid" role="tabpanel" aria-labelledby="balancesBondsTab" tabindex="0" hidden>
+          <article class="panel balance-panel" aria-labelledby="bondListTitle">
+            <div class="panel-top bond-panel-top">
+              <div><h2 id="bondListTitle">My prize bonds</h2><p id="prizeBondSummary" role="status"></p></div>
+              <div class="bond-controls">
+                <button class="button light" id="addPrizeBond" type="button">Enter manually</button>
+                <button class="button primary" id="scanPrizeBond" type="button"><span data-icon="scan"></span> Scan bond</button>
+              </div>
+            </div>
+            <ul class="balance-list" id="prizeBondList" aria-label="Saved prize bonds"></ul>
+            <p id="prizeBondEmpty" class="balance-empty" hidden>No prize bonds saved yet.</p>
+          </article>
+          <article class="panel prize-bond-results" aria-labelledby="bondResultsTitle">
+            <div class="panel-top"><div><h2 id="bondResultsTitle">Check draw results</h2><p id="prizeBondCoverage"></p></div></div>
+            <form id="prizeBondResultsForm" class="bond-result-form">
+              <label>Draw<select name="draw" id="prizeBondDraw"></select></label>
+              <label>Seven-digit number<input name="number" inputmode="numeric" maxlength="10" placeholder="e.g. 0123456" aria-describedby="prizeBondResultStatus"></label>
+              <div class="bond-controls">
+                <button class="button primary" type="submit">Check number</button>
+                <button class="button light" id="checkSavedBonds" type="button" disabled>Check saved bonds</button>
+              </div>
+            </form>
+            <div class="bond-results-output" id="prizeBondResultsOutput" hidden>
+              <p id="prizeBondResultStatus" role="status"></p>
+              <ul class="bond-result-list" id="prizeBondResultsList" hidden></ul>
+            </div>
+            <p class="field-note bond-source-note">Confirm any match against the official draw notice, including your bond’s series and eligibility.</p>
+            <a class="text-button" href="https://www.bb.org.bd/en/index.php/investfacility/prizebond" target="_blank" rel="noopener">Official Bangladesh Bank results</a>
+          </article>
+        </section>
       </div>
     </section>
 
@@ -280,18 +312,45 @@
     <p id="balanceMonthlyNote" class="field-note">Leave blank if there is no monthly payment.</p>
     <label id="balanceDateField"><span id="balanceDateLabel">Next due date (optional)</span><input name="date" type="date"></label>
     <label id="balanceStartField" hidden>First installment month<input name="starts" type="month"></label>
-    <div id="prizeBondFields" hidden>
-      <label for="prizeBondPhoto">Scan bond photo</label>
-      <input id="prizeBondPhoto" type="file" accept="image/*" aria-describedby="prizeBondScanNote">
-      <p class="field-note" id="prizeBondScanNote" role="status">Choose a close-up of the series and number, or type them below.</p>
-      <div class="fields-grid"><label>Series<input name="series" maxlength="4" placeholder="e.g. কখ"></label><label>Seven-digit number<input name="serial" inputmode="numeric" maxlength="9" placeholder="e.g. 0123456"></label></div>
-      <p class="field-note">Face value ৳100 per bond.</p>
-    </div>
     <p id="balanceDeleteNote" class="field-note" hidden>Remove this record and its balance from your list.</p>
     <div id="balanceError" class="dialog-error" role="alert" hidden></div>
     <p id="balanceSaving" class="field-note" role="status" hidden>Saving to Google Drive…</p>
   </div>
   <div class="dialog-actions"><button id="deleteBalance" type="button" class="button danger" hidden>Delete</button><button type="button" class="button light close-dialog">Cancel</button><button id="saveBalance" type="submit" class="button primary">Save debt</button></div>
+</form>
+</dialog>
+
+<dialog id="prizeBondDialog" aria-labelledby="prizeBondTitle">
+<form id="prizeBondForm">
+  <div class="dialog-top"><div><h2 id="prizeBondTitle">Add ৳100 prize bond</h2></div><button type="button" class="icon-button close-dialog" aria-label="Close" data-icon="x"></button></div>
+  <div class="dialog-fields">
+    <div class="bond-scan-panel">
+      <div id="prizeBondCamera" class="bond-camera" hidden>
+        <video id="prizeBondVideo" playsinline autoplay muted></video>
+        <div class="bond-camera-guide" aria-hidden="true"></div>
+      </div>
+      <div class="bond-controls">
+        <button type="button" class="button light" id="prizeBondTakePhoto"><span data-icon="scan"></span> Take photo</button>
+        <button type="button" class="button primary" id="prizeBondCapture" disabled hidden>Capture</button>
+        <button type="button" class="button light" id="prizeBondChoosePhoto">Choose photo</button>
+      </div>
+      <input id="prizeBondCameraFile" type="file" accept="image/*" capture="environment" aria-label="Take a bond photo" hidden>
+      <input id="prizeBondPhoto" type="file" accept="image/*" aria-label="Choose a bond photo" hidden>
+      <p class="field-note" id="prizeBondScanNote" role="status">Frame the printed series and number together.</p>
+      <div id="prizeBondScanChoices" class="bond-controls" hidden></div>
+    </div>
+    <div class="fields-grid bond-form-fields">
+      <label>Series<input name="series" required maxlength="4" autocomplete="off" placeholder="e.g. কখ"></label>
+      <label>Seven-digit number<input name="serial" required inputmode="numeric" maxlength="10" autocomplete="off" placeholder="e.g. 0123456"></label>
+    </div>
+    <p id="prizeBondDeleteNote" class="field-note" hidden>Remove this bond from your saved list.</p>
+    <p id="prizeBondError" class="dialog-error" role="alert" hidden></p>
+  </div>
+  <div class="dialog-actions">
+    <button id="deletePrizeBond" type="button" class="button danger" hidden>Delete bond</button>
+    <button type="button" class="button light close-dialog">Cancel</button>
+    <button id="savePrizeBond" type="submit" class="button primary">Save bond</button>
+  </div>
 </form>
 </dialog>
 
