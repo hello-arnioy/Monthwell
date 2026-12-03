@@ -1,0 +1,660 @@
+import { categories, currencies, monthPattern, defaultPriorities, decimalPlaces, minorUnits, validateMonth, summarize, recommend } from '/budget.js';
+
+const $ = id => document.getElementById(id);
+const icons = {
+  brand: '<path d="M3.5 16.5v-5l4.2-4.2 4.3 4.2 4.3-4.2 4.2 4.2v5M7.7 7.3v9.2m8.6-9.2v9.2"/>',
+  grid: '<rect x="3.5" y="3.5" width="7" height="7" rx="1"/><rect x="13.5" y="3.5" width="7" height="7" rx="1"/><rect x="3.5" y="13.5" width="7" height="7" rx="1"/><rect x="13.5" y="13.5" width="7" height="7" rx="1"/>',
+  activity: '<path d="M4 7h16M4 12h16M4 17h10"/>',
+  pie: '<path d="M11 3a9 9 0 1 0 10 10H11V3Z"/><path d="M14 3.5v6.5h6.5a9 9 0 0 0-6.5-6.5Z"/>',
+  drive: '<path d="M9.5 3.5h5l7 12.5H15L9.5 3.5Zm0 0L2.5 16l2.5 4.5L12 8m-7 12.5h14L21.5 16"/>',
+  cloud: '<path d="M7 18a4 4 0 1 1 .5-8A5.5 5.5 0 0 1 18 9a4.5 4.5 0 0 1-.5 9H7Z"/>',
+  settings: '<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 0 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1.1 1.5v.2a2 2 0 0 1-4 0v-.2a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 0 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1.1H3a2 2 0 0 1 0-4h.2A1.7 1.7 0 0 0 4.7 9a1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 0 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3A1.7 1.7 0 0 0 10 3.2V3a2 2 0 0 1 4 0v.2A1.7 1.7 0 0 0 15.1 4.7a1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 0 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8A1.7 1.7 0 0 0 21 10h.2a2 2 0 0 1 0 4H21a1.7 1.7 0 0 0-1.6 1Z"/>',
+  user: '<circle cx="12" cy="8.5" r="3"/><path d="M5 20a7 7 0 0 1 14 0"/>',
+  chevronRight: '<path d="m9 6 6 6-6 6"/>',
+  chevronLeft: '<path d="m15 6-6 6 6 6"/>',
+  plus: '<path d="M12 5v14M5 12h14"/>',
+  calendar: '<rect x="3.5" y="5" width="17" height="15.5" rx="2"/><path d="M7.5 3v4M16.5 3v4m-13 3h17"/>',
+  sparkle: '<path d="m12 2 2.2 7.8L22 12l-7.8 2.2L12 22l-2.2-7.8L2 12l7.8-2.2L12 2Z"/>',
+  downLeft: '<path d="M18 6 6 18M6 9v9h9"/>',
+  upRight: '<path d="M6 18 18 6m-9 0h9v9"/>',
+  trending: '<path d="m3 17 5-5 4 4 7-8m-5 0h5v5"/>',
+  wallet: '<path d="M20 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"/><path d="M21 9h-6a3.5 3.5 0 0 0 0 7h6V9Z"/><path d="M15.5 12.5h.1"/>',
+  sliders: '<path d="M4 6h5m4 0h7M4 12h10m4 0h2M4 18h3m4 0h9"/><circle cx="11" cy="6" r="2"/><circle cx="16" cy="12" r="2"/><circle cx="9" cy="18" r="2"/>',
+  download: '<path d="M12 3v11m-4-4 4 4 4-4M4 16v4h16v-4"/>',
+  x: '<path d="m6 6 12 12M6 18 18 6"/>',
+  edit: '<path d="m14.5 5.5 4 4M5 19l1-4 10-10a2.8 2.8 0 0 1 4 4L10 19l-5 1Z"/>',
+  folder: '<path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z"/>',
+};
+
+function icon(parent, name) {
+  parent.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true">' + icons[name] + '</svg>';
+  return parent;
+}
+
+for (const item of document.querySelectorAll('[data-icon]')) icon(item, item.dataset.icon);
+
+function node(tag, label, className) {
+  const element = document.createElement(tag);
+  if (label != null) element.textContent = label;
+  if (className) element.className = className;
+  return element;
+}
+
+const storageKey = 'monthwell-v1';
+let state;
+try { state = JSON.parse(localStorage.getItem(storageKey)); } catch { /* Start with fresh local storage. */ }
+state = { started: false, currency: 'BDT', folder: null, months: {}, ...state };
+const now = new Date();
+const today = [now.getFullYear(), String(now.getMonth() + 1).padStart(2, '0'), String(now.getDate()).padStart(2, '0')].join('-');
+let month = today.slice(0, 7);
+let view = 'overview';
+let editing = null;
+let pendingDelete = false;
+let driveBusy = false;
+let folderQuery = '';
+let folderToken = null;
+let remoteMonths = [];
+let remoteToken = null;
+let statusTimer;
+
+function announce(message, clear = true) {
+  const status = $('mainStatus');
+  clearTimeout(statusTimer);
+  status.textContent = message;
+  status.hidden = !message;
+  if (clear && message) statusTimer = setTimeout(() => { status.hidden = true; }, 5500);
+}
+
+function persist() {
+  try {
+    localStorage.setItem(storageKey, JSON.stringify(state));
+    return true;
+  } catch {
+    announce('Browser storage is unavailable. Save this month to Drive or export it before closing.', false);
+    return false;
+  }
+}
+
+function blank(key = month) {
+  return { month: key, currency: state.currency, priorities: { ...defaultPriorities }, entries: [] };
+}
+
+function demoRecord() {
+  const sample = [
+    [25, 'Monthly salary', 'Income', 'Salary', 85000],
+    [22, 'Investment contribution', 'Savings', 'Investment', 10000],
+    [19, 'Weekend dining', 'Wants', 'Dining out', 6500],
+    [17, 'Grocery run', 'Needs', 'Groceries', 8500],
+    [14, 'Emergency savings', 'Savings', 'Emergency fund', 5000],
+    [11, 'Shopping and subscriptions', 'Wants', 'Shopping', 10000],
+    [9, 'Bills and commute', 'Needs', 'Utilities', 9000],
+    [3, 'Rent', 'Needs', 'Housing', 24000],
+  ];
+  return {
+    month, currency: 'BDT', priorities: { essentials: 4150000, emergency: 'ready', debt: 'no' },
+    entries: sample.map(([day, name, type, category, value]) => ({
+      id: 'sample-' + day, date: month + '-' + String(day).padStart(2, '0'), name, type, category, amount: value * 100,
+    })),
+  };
+}
+
+const current = () => state.started ? state.months[month]?.record ?? blank() : demoRecord();
+const monthLabel = key => new Intl.DateTimeFormat('en', { month: 'long', year: 'numeric', timeZone: 'UTC' }).format(new Date(key + '-01T00:00:00Z'));
+const dateLabel = value => new Intl.DateTimeFormat('en', { month: 'short', day: 'numeric', timeZone: 'UTC' }).format(new Date(value + 'T00:00:00Z'));
+function money(amount, currency) {
+  const precision = decimalPlaces(currency);
+  return new Intl.NumberFormat(currency === 'BDT' ? 'en-BD' : 'en', {
+    style: 'currency', currency, currencyDisplay: 'narrowSymbol',
+    minimumFractionDigits: amount % 10 ** precision ? precision : 0, maximumFractionDigits: precision,
+  }).format(amount / 10 ** precision);
+}
+const share = (value, total) => total ? Math.round(value * 100 / total) : null;
+const displayMonthName = () => $('monthName').textContent = monthLabel(month);
+
+function startTracking() {
+  if (!state.started) {
+    state.started = true;
+    persist();
+    render();
+  }
+}
+
+function saveLocal(record) {
+  const previous = state.months[record.month];
+  state.months[record.month] = { ...previous, record, dirty: true };
+  if (persist()) announce('Changes saved in this browser.');
+  render();
+}
+
+function legendItem(label, value, color, variance, over = false) {
+  const row = node('div', null, 'legend-row');
+  const dot = node('span', null, 'swatch');
+  dot.style.setProperty('--swatch', color);
+  row.append(dot, node('span', label), node('strong', value));
+  if (variance) row.append(node('small', variance, 'variance' + (over ? ' over' : '')));
+  return row;
+}
+
+function renderTotals(record, totals) {
+  const { income, expenses, savings, invested, balance, needs, wants } = totals;
+  const fmt = value => money(value, record.currency);
+  for (const [id, value] of Object.entries({ totalIncome: income, totalExpenses: expenses, totalSaved: savings, totalBalance: balance })) $(id).textContent = fmt(value);
+  $('totalBalance').classList.toggle('negative', balance < 0);
+  const incomes = record.entries.filter(e => e.type === 'Income').length;
+  $('incomeFoot').textContent = incomes ? incomes + (incomes === 1 ? ' income entry' : ' income entries') : 'Add your after-tax income';
+  $('expenseFoot').textContent = income ? share(expenses, income) + '% of take-home income' : 'Essentials and wants';
+  $('savedFoot').textContent = invested ? fmt(invested) + ' invested' : 'Savings and extra debt payments';
+  $('balanceFoot').textContent = balance < 0 ? 'Over this month’s income' : 'After spending and saving';
+
+  const chartItems = [
+    ['Needs', needs, 'var(--needs)'], ['Wants', wants, 'var(--wants)'],
+    ['Saved & invested', savings, 'var(--goals)'],
+    [balance < 0 ? 'Over income' : 'Unallocated', Math.abs(balance), 'var(--rest)'],
+  ];
+  const segments = [needs, wants, savings, Math.max(balance, 0)];
+  const chartTotal = Math.max(income, needs + wants + savings);
+  let offset = 0;
+  const gradient = segments.flatMap((value, index) => {
+    if (!value || !chartTotal) return [];
+    const start = offset;
+    offset += value * 100 / chartTotal;
+    return chartItems[index][2] + ' ' + start + '% ' + Math.min(100, offset) + '%';
+  });
+  $('chart').style.background = gradient.length ? 'conic-gradient(' + gradient.join(',') + ')' : 'var(--rest)';
+  $('chartPercent').textContent = income ? share(needs + wants + savings, income) + '%' : '—';
+  $('chartLegend').replaceChildren(...chartItems.map(([name, value, color]) => legendItem(name, fmt(value), color)));
+}
+
+const planColors = ['var(--needs)', 'var(--wants)', 'var(--goals)'];
+const planLabels = ['Needs', 'Wants', 'Future goals'];
+
+function renderPlan(record, totals) {
+  const fmt = value => money(value, record.currency);
+  const plan = recommend(totals, record.priorities);
+  $('ruleName').textContent = plan.percentages.join(' / ');
+  $('ruleTag').textContent = plan.title;
+  $('ruleBar').replaceChildren(...plan.percentages.flatMap((pct, index) => {
+    if (!pct) return [];
+    const bar = node('span');
+    bar.style.flex = String(pct);
+    bar.style.background = planColors[index];
+    return bar;
+  }));
+  const actuals = [totals.needs, totals.wants, totals.savings];
+  $('ruleLabels').replaceChildren(...planLabels.map((label, index) => {
+    const delta = plan.amounts[index] - actuals[index];
+    let variance = '';
+    if (totals.income) {
+      if (index === 2) variance = delta > 0 ? fmt(delta) + ' to goal' : 'Goal met';
+      else variance = fmt(Math.abs(delta)) + (delta < 0 ? ' over' : ' left');
+    }
+    return legendItem(label, totals.income ? fmt(plan.amounts[index]) : '—', planColors[index], variance, delta < 0 && index < 2);
+  }));
+  $('investmentValue').textContent = 'Investing target ' + (totals.income ? fmt(plan.investment) : '—');
+  $('investmentPriority').textContent = totals.income ? plan.priority : 'Log take-home income to calculate your targets.';
+}
+
+function renderEntries(record) {
+  const filter = $('filter').value;
+  const entries = [...record.entries].reverse().sort((a, b) => b.date.localeCompare(a.date));
+  const filtered = entries.filter(entry => filter === 'all' || filter === entry.type);
+  const visible = view === 'overview' ? filtered.slice(0, 5) : filtered;
+  $('entryCount').textContent = filter === 'all'
+    ? entries.length + (entries.length === 1 ? ' entry this month' : ' entries this month')
+    : filtered.length + ' of ' + entries.length + ' entries';
+  $('emptyActivity').hidden = visible.length > 0;
+  $('emptyTitle').textContent = entries.length ? 'No matching transactions' : 'No transactions yet';
+  $('emptyMessage').textContent = entries.length ? 'Choose another transaction type to see more.' : 'Add income or an expense to get started.';
+  $('emptyAdd').hidden = entries.length > 0;
+  $('tableFooter').hidden = filtered.length <= 5 || view !== 'overview';
+  $('export').disabled = !state.started || !record.entries.length;
+  $('tableBody').replaceChildren(...visible.map(entry => {
+    const tr = node('tr');
+    const tint = 'tint-' + entry.type.toLowerCase();
+    const detail = node('td');
+    const title = node('div', null, 'entry-name');
+    const glyph = { Income: 'downLeft', Needs: 'wallet', Wants: 'upRight', Savings: 'trending' }[entry.type];
+    title.append(icon(node('span', null, 'entry-icon ' + tint), glyph), node('span', entry.name));
+    detail.append(title);
+    const tag = node('td');
+    tag.append(node('span', entry.category, 'chip ' + tint));
+    const amount = node('td', (entry.type === 'Income' ? '+' : '−') + money(entry.amount, record.currency), 'right' + (entry.type === 'Income' ? ' inflow' : ''));
+    const action = node('td');
+    if (state.started) {
+      const edit = icon(node('button', null, 'icon-button'), 'edit');
+      edit.type = 'button';
+      edit.setAttribute('aria-label', 'Edit ' + entry.name);
+      edit.title = 'Edit transaction';
+      edit.addEventListener('click', () => openEntry(entry));
+      action.append(edit);
+    }
+    tr.append(detail, node('td', dateLabel(entry.date), 'date'), tag, amount, action);
+    return tr;
+  }));
+}
+
+function renderDriveLabel() {
+  const local = state.months[month];
+  const saved = local?.folderId && local.folderId === state.folder?.id && local.revision && !local.dirty;
+  $('railDriveState').textContent = state.folder?.name ?? 'Choose a folder';
+  $('railDriveState').title = state.folder?.name ?? '';
+  $('driveLabel').textContent = saved ? 'Saved to Drive' : state.folder ? 'Save to Drive' : 'Connect Drive';
+}
+
+function render() {
+  const record = current();
+  const totals = summarize(record.entries);
+  displayMonthName();
+  $('demoBanner').hidden = state.started;
+  $('overview').hidden = view !== 'overview';
+  $('analysis').hidden = view === 'activity';
+  $('distribution').hidden = view === 'plan';
+  $('analysis').style.gridTemplateColumns = view === 'plan' ? 'minmax(0, 1fr)' : '';
+  $('activity').hidden = view === 'plan';
+  renderTotals(record, totals);
+  renderPlan(record, totals);
+  renderEntries(record);
+  renderDriveLabel();
+}
+
+const views = {
+  overview: ['Overview', 'Monthly overview', 'Track your cash flow and give every part of your income a purpose.'],
+  activity: ['Transactions', 'Transactions', 'Review and edit income, expenses, savings, and investments.'],
+  plan: ['Budget plan', 'Budget plan', 'See what your income can cover and how much you can set aside.'],
+};
+
+function setView(next) {
+  view = next;
+  const [crumb, title, description] = views[view];
+  $('breadcrumb').textContent = crumb;
+  $('pageTitle').textContent = title;
+  $('pageDescription').textContent = description;
+  $('activityTitle').textContent = view === 'overview' ? 'Recent transactions' : 'All transactions';
+  for (const button of document.querySelectorAll('.nav-item')) {
+    const active = button.dataset.view === view;
+    button.classList.toggle('selected', active);
+    if (active) button.setAttribute('aria-current', 'page');
+    else button.removeAttribute('aria-current');
+  }
+  render();
+  window.scrollTo({ top: 0, behavior: 'instant' });
+}
+
+for (const button of document.querySelectorAll('.nav-item')) button.addEventListener('click', () => setView(button.dataset.view));
+$('viewTransactions').addEventListener('click', () => setView('activity'));
+$('filter').addEventListener('change', () => renderEntries(current()));
+for (const button of document.querySelectorAll('.close-dialog')) button.addEventListener('click', () => button.closest('dialog').close());
+
+async function selectMonth(value) {
+  if (!monthPattern.test(value) || value === month) return;
+  month = value;
+  $('filter').value = 'all';
+  announce('');
+  render();
+  if (state.started && state.folder && !state.months[value]?.dirty) await restoreMonth(value);
+}
+
+function stepMonth(offset) {
+  let [year, value] = month.split('-').map(Number);
+  value += offset;
+  if (value === 0) { year -= 1; value = 12; }
+  if (value === 13) { year += 1; value = 1; }
+  void selectMonth(year + '-' + String(value).padStart(2, '0'));
+}
+
+$('previousMonth').addEventListener('click', () => stepMonth(-1));
+$('nextMonth').addEventListener('click', () => stepMonth(1));
+$('monthForm').addEventListener('submit', event => {
+  event.preventDefault();
+  const value = event.currentTarget.elements.month.value;
+  $('monthDialog').close();
+  void selectMonth(value);
+});
+
+function renderHistory() {
+  const localMonths = Object.keys(state.months).filter(m => monthPattern.test(m));
+  const months = [...new Set([...localMonths, ...remoteMonths])].sort().reverse();
+  $('monthHistory').replaceChildren(...months.map(key => {
+    const button = node('button');
+    button.type = 'button';
+    button.append(icon(node('span'), 'calendar'), node('span', monthLabel(key)),
+      node('small', remoteMonths.includes(key) ? 'Drive' : 'This browser'));
+    button.addEventListener('click', () => {
+      $('monthDialog').close();
+      if (key === month && state.folder && !state.months[key]?.dirty) void restoreMonth(key);
+      else void selectMonth(key);
+    });
+    return button;
+  }));
+  $('moreMonths').hidden = !remoteToken;
+}
+
+async function loadHistory(more = false) {
+  const folder = state.folder;
+  if (!folder) return;
+  try {
+    const result = await drive('months', { token: more ? remoteToken : null }, folder);
+    if (state.folder?.id !== folder.id) return;
+    remoteMonths = more ? [...remoteMonths, ...result.months] : result.months;
+    remoteToken = result.next;
+    renderHistory();
+  } catch (error) {
+    if ($('monthDialog').open) $('monthHistory').append(node('small', error.message, 'field-note'));
+  }
+}
+
+$('chooseMonth').addEventListener('click', () => {
+  $('monthForm').elements.month.value = month;
+  renderHistory();
+  $('monthDialog').showModal();
+  void loadHistory();
+});
+$('moreMonths').addEventListener('click', () => { void loadHistory(true); });
+
+const entryForm = $('entryForm');
+function fillCategories(type, selected) {
+  entryForm.elements.category.replaceChildren(...categories[type].map(category => new Option(category, category)));
+  if (selected) entryForm.elements.category.value = selected;
+  $('entryHelp').textContent = {
+    Income: 'Enter income after taxes and paycheck deductions.',
+    Needs: 'Include essentials and minimum debt payments.',
+    Wants: 'Use this for flexible, nonessential spending.',
+    Savings: 'Log savings, extra debt payments, or investing contributions.',
+  }[type];
+}
+
+function openEntry(entry) {
+  startTracking();
+  const record = current();
+  if (!entry && record.entries.length >= 500) {
+    announce('This month has reached 500 entries.', false);
+    return;
+  }
+  editing = entry?.id ?? null;
+  pendingDelete = false;
+  entryForm.reset();
+  $('entryTitle').textContent = entry ? 'Edit transaction' : 'Add transaction';
+  $('entryMonth').textContent = monthLabel(month) + ' · ' + record.currency;
+  $('deleteEntry').hidden = !entry;
+  $('deleteEntry').textContent = 'Delete';
+  $('entryError').hidden = true;
+  const { name, type, category, date, amount } = entryForm.elements;
+  name.value = entry?.name ?? '';
+  type.value = entry?.type ?? 'Income';
+  fillCategories(type.value, entry?.category);
+  date.min = month + '-01';
+  const [year, number] = month.split('-').map(Number);
+  date.max = month + '-' + new Date(Date.UTC(year, number, 0)).getUTCDate();
+  date.value = entry?.date ?? (today.startsWith(month) ? today : date.min);
+  amount.placeholder = decimalPlaces(record.currency) ? '0.00' : '0';
+  amount.value = entry ? (entry.amount / 10 ** decimalPlaces(record.currency)).toFixed(decimalPlaces(record.currency)) : '';
+  $('entryDialog').showModal();
+  name.focus();
+}
+
+entryForm.elements.type.addEventListener('change', event => fillCategories(event.target.value));
+$('topAdd').addEventListener('click', () => openEntry());
+$('emptyAdd').addEventListener('click', () => openEntry());
+$('start').addEventListener('click', () => openEntry());
+entryForm.addEventListener('submit', event => {
+  event.preventDefault();
+  const fields = new FormData(entryForm);
+  const record = current();
+  const entry = { id: editing ?? crypto.randomUUID(), date: fields.get('date'), name: fields.get('name').trim(),
+    type: fields.get('type'), category: fields.get('category'), amount: minorUnits(fields.get('amount'), record.currency) };
+  const entries = editing ? record.entries.map(item => item.id === editing ? entry : item) : [...record.entries, entry];
+  const updated = { ...record, entries };
+  if (!validateMonth(updated, month)) {
+    $('entryError').textContent = 'Enter a description, a positive amount, and a date in this month.';
+    $('entryError').hidden = false;
+    return;
+  }
+  $('entryDialog').close();
+  saveLocal(updated);
+});
+
+$('deleteEntry').addEventListener('click', () => {
+  if (!pendingDelete) {
+    pendingDelete = true;
+    $('deleteEntry').textContent = 'Confirm delete';
+    return;
+  }
+  const record = current();
+  $('entryDialog').close();
+  saveLocal({ ...record, entries: record.entries.filter(entry => entry.id !== editing) });
+});
+
+const planForm = $('planForm');
+$('currencySelect').replaceChildren(...currencies.map(currency => new Option(currency, currency)));
+$('planSettings').addEventListener('click', () => {
+  startTracking();
+  const record = current();
+  const { essentials, emergency, debt, currency } = planForm.elements;
+  essentials.value = record.priorities.essentials ? (record.priorities.essentials / 10 ** decimalPlaces(record.currency)).toFixed(decimalPlaces(record.currency)) : '';
+  emergency.value = record.priorities.emergency;
+  debt.value = record.priorities.debt;
+  currency.value = record.currency;
+  currency.disabled = record.entries.length > 0;
+  $('currencyNote').textContent = currency.disabled ? 'This month’s currency is fixed once transactions are entered.' : 'This becomes the default for new months.';
+  $('planError').hidden = true;
+  $('planDialog').showModal();
+});
+planForm.addEventListener('submit', event => {
+  event.preventDefault();
+  const record = current();
+  const { essentials, emergency, debt, currency } = planForm.elements;
+  const selected = currency.disabled ? record.currency : currency.value;
+  const value = essentials.value.trim() === '' ? 0 : minorUnits(essentials.value, selected);
+  const updated = { ...record, currency: selected, priorities: { essentials: value, emergency: emergency.value, debt: debt.value } };
+  if (!validateMonth(updated, month)) {
+    $('planError').textContent = 'Enter a valid amount for expected essentials.';
+    $('planError').hidden = false;
+    return;
+  }
+  state.currency = selected;
+  $('planDialog').close();
+  saveLocal(updated);
+});
+
+$('planDetails').addEventListener('click', () => {
+  const record = current();
+  const totals = summarize(record.entries);
+  const suggestions = ['auto', 'balanced', 'growth', 'flex'].map(preset => recommend(totals, record.priorities, preset));
+  const ruleRows = [];
+  const signatures = new Set();
+  for (const [index, plan] of suggestions.entries()) {
+    const split = plan.percentages.join(' / ');
+    if (signatures.has(split)) continue;
+    signatures.add(split);
+    const row = node('div', null, 'comparison' + (index === 0 ? ' featured' : ''));
+    row.append(node('strong', plan.title + ' · ' + split + (index === 0 ? ' · Suggested' : '')));
+    if (totals.income) row.append(node('small', planLabels.map((label, i) => label + ' ' + money(plan.amounts[i], record.currency)).join('  ·  ')));
+    ruleRows.push(row);
+  }
+  $('compareRows').replaceChildren(...ruleRows);
+  $('ruleReason').textContent = suggestions[0].reason;
+  $('compareDialog').showModal();
+});
+
+$('export').addEventListener('click', () => {
+  const record = current();
+  const quote = value => '"' + String(value).replaceAll('"', '""') + '"';
+  const safeText = text => /^[\s]*[=+@-]/.test(text) ? "'" + text : text;
+  const precision = decimalPlaces(record.currency);
+  const rows = [
+    ['Date', 'Description', 'Type', 'Category', 'Amount', 'Currency'],
+    ...record.entries.map(e => [e.date, safeText(e.name), e.type, e.category, (e.amount / 10 ** precision).toFixed(precision), record.currency]),
+  ].map(row => row.map(quote).join(','));
+  const url = URL.createObjectURL(new Blob(['\uFEFF' + rows.join('\r\n')], { type: 'text/csv;charset=utf-8' }));
+  const download = node('a');
+  download.href = url;
+  download.download = 'Monthwell-' + month + '.csv';
+  document.body.append(download);
+  download.click();
+  download.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+});
+
+async function drive(action, args, folder = state.folder) {
+  const response = await fetch('/api/drive', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ action, folderId: folder?.id, folderName: folder?.name, ...args }),
+  }).catch(() => null);
+  const result = await response?.json().catch(() => null);
+  if (result?.status === 'success') return result;
+  throw Object.assign(new Error(result?.message ?? 'The Drive request did not finish. Check your connection and try again.'), result ?? {});
+}
+
+function showDriveStatus(label, connect) {
+  $('driveStatus').textContent = label;
+  $('driveConnect').hidden = !connect;
+  if (connect) $('driveConnect').href = connect;
+}
+
+function updateDriveDialog() {
+  const folder = state.folder;
+  const display = $('selectedFolder');
+  display.hidden = !folder;
+  if (folder) {
+    const monthState = state.months[month];
+    const title = node('strong', folder.name);
+    display.replaceChildren(node('div', 'Selected folder'), title);
+    if (folder.shared) display.append(node('div', 'Shared folder · files use its sharing settings'));
+    if (monthState?.folderId === folder.id && monthState.url) {
+      const link = node('a', 'Open ' + monthLabel(month) + ' spreadsheet');
+      link.href = monthState.url;
+      link.target = '_blank';
+      link.rel = 'noopener';
+      display.append(node('br'), link);
+    }
+  }
+  $('loadDrive').disabled = !folder || driveBusy;
+  $('saveDrive').disabled = !folder || driveBusy || !state.started;
+  $('saveDrive').title = state.started ? 'Save this month’s data to the selected folder' : 'Start tracking your own transactions first';
+  $('folderSearch').querySelector('button').disabled = driveBusy;
+  $('moreFolders').hidden = !folderToken;
+  $('moreFolders').disabled = driveBusy;
+}
+
+async function loadFolders(more = false) {
+  if (driveBusy) return;
+  driveBusy = true;
+  if (!more) {
+    folderToken = null;
+    $('folderList').replaceChildren();
+  }
+  showDriveStatus('Finding your folders…');
+  updateDriveDialog();
+  try {
+    const page = await drive('folders', { query: folderQuery, token: more ? folderToken : null });
+    folderToken = page.next;
+    showDriveStatus(!more && !page.folders.length ? 'No folders found. Create a folder in Google Drive or try another search.' : 'Choose the folder for your monthly records.');
+    for (const folder of page.folders) {
+      const button = node('button');
+      button.type = 'button';
+      button.append(icon(node('span'), 'folder'), node('span', folder.name));
+      if (folder.shared) button.append(node('small', 'Shared'));
+      button.addEventListener('click', () => {
+        if (driveBusy) return;
+        state.folder = folder;
+        remoteMonths = [];
+        remoteToken = null;
+        persist();
+        renderDriveLabel();
+        updateDriveDialog();
+        showDriveStatus('Folder selected. Save or load ' + monthLabel(month) + '.');
+      });
+      $('folderList').append(button);
+    }
+  } catch (error) {
+    showDriveStatus(error.message, error.connect);
+  } finally {
+    driveBusy = false;
+    updateDriveDialog();
+  }
+}
+
+function openDrive() {
+  if ($('driveDialog').open) return;
+  $('driveDialog').showModal();
+  updateDriveDialog();
+  void loadFolders();
+}
+for (const id of ['openDrive', 'headerDrive', 'footerDrive']) $(id).addEventListener('click', openDrive);
+
+$('folderSearch').addEventListener('submit', event => {
+  event.preventDefault();
+  folderQuery = event.currentTarget.elements.query.value.trim();
+  void loadFolders();
+});
+$('moreFolders').addEventListener('click', () => { void loadFolders(true); });
+
+async function restoreMonth(key, explicit = false) {
+  const folder = state.folder;
+  if (!folder || (explicit && driveBusy)) return;
+  const prior = state.months[key];
+  if (prior?.dirty && !explicit) return;
+  if (explicit && prior?.dirty && !window.confirm('Load the Drive copy and replace the unsaved changes for ' + monthLabel(key) + '?')) return;
+  if (explicit) {
+    driveBusy = true;
+    showDriveStatus('Loading ' + monthLabel(key) + '…');
+    updateDriveDialog();
+  }
+  try {
+    const result = await drive('load', { month: key }, folder);
+    if (folder.id !== state.folder?.id || state.months[key] !== prior) return;
+    if (!result.record) {
+      if (explicit) showDriveStatus('No saved record for ' + monthLabel(key) + ' in this folder.');
+      return;
+    }
+    if (!validateMonth(result.record, key)) throw new Error('This Drive record could not be read.');
+    state.started = true;
+    state.months[key] = { record: result.record, revision: result.revision, folderId: folder.id, url: result.url, dirty: false };
+    persist();
+    if (month === key) render();
+    if (explicit) showDriveStatus('Loaded ' + monthLabel(key) + ' from Drive.');
+  } catch (error) {
+    if (explicit) showDriveStatus(error.message, error.connect);
+    else if (month === key && folder.id === state.folder?.id) announce(error.message, false);
+  } finally {
+    if (explicit) {
+      driveBusy = false;
+      updateDriveDialog();
+    }
+  }
+}
+
+$('loadDrive').addEventListener('click', () => { void restoreMonth(month, true); });
+$('saveDrive').addEventListener('click', async () => {
+  if (driveBusy || !state.folder || !state.started) return;
+  const key = month;
+  const folder = state.folder;
+  const prior = state.months[key];
+  const record = current();
+  const baseRevision = prior?.folderId === folder.id ? prior.revision : null;
+  driveBusy = true;
+  showDriveStatus('Saving ' + monthLabel(key) + '…');
+  updateDriveDialog();
+  try {
+    const result = await drive('save', { month: key, record, baseRevision }, folder);
+    const latest = state.months[key];
+    state.months[key] = {
+      record: latest?.record ?? record, folderId: folder.id, revision: result.revision, url: result.url, dirty: latest !== prior,
+    };
+    persist();
+    renderDriveLabel();
+    showDriveStatus(latest === prior ? 'Saved ' + monthLabel(key) + ' to Google Drive.' : 'Saved the earlier version. Save again to include your latest edits.');
+    announce(monthLabel(key) + ' saved to Google Drive.');
+  } catch (error) {
+    showDriveStatus(error.message, error.connect);
+  } finally {
+    driveBusy = false;
+    updateDriveDialog();
+  }
+});
+
+render();
+if (new URLSearchParams(location.search).has('drive')) {
+  history.replaceState(null, '', location.pathname);
+  openDrive();
+}
