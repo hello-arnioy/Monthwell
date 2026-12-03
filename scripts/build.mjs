@@ -9,6 +9,7 @@ const paths = {
   '/app.js': ['text/javascript; charset=utf-8', 'app.js'],
   '/budget.js': ['text/javascript; charset=utf-8', 'budget.js'],
   '/google.js': ['text/javascript; charset=utf-8', 'google.js'],
+  '/history.js': ['text/javascript; charset=utf-8', 'history.js'],
   '/tax.js': ['text/javascript; charset=utf-8', 'tax.js'],
   '/ledger.js': ['text/javascript; charset=utf-8', 'ledger.js'],
   '/privacy': ['text/html; charset=utf-8', 'privacy.html'],

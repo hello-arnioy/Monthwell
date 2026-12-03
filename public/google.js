@@ -6,7 +6,7 @@ const SHEETS = 'https://sheets.googleapis.com/v4/spreadsheets';
 const USER_INFO = 'https://openidconnect.googleapis.com/v1/userinfo';
 const FOLDER_TYPE = 'application/vnd.google-apps.folder';
 const SHEET_TYPE = 'application/vnd.google-apps.spreadsheet';
-const FILE_FIELDS = 'id,name,mimeType,ownedByMe,shared,trashed,appProperties,webViewLink,parents';
+const FILE_FIELDS = 'id,name,mimeType,ownedByMe,shared,trashed,appProperties,webViewLink,parents,version';
 const FOLDER_PROPERTY = { monthwell: 'reports-v1' };
 const DRIVE_ID = /^[A-Za-z0-9_-]{3,160}$/;
 
@@ -77,16 +77,17 @@ const encoding = encodeURIComponent;
 const isPrivate = file => file?.ownedByMe === true && file.shared === false && file.trashed === false && DRIVE_ID.test(file.id ?? '');
 
 export async function createGoogleDrive(credentials, request = fetch) {
-  async function google(url, method = 'GET', body) {
+  async function google(url, method = 'GET', body, signal) {
     if (Date.now() >= credentials.expiresAt) throw new GoogleError('Your Google session expired. Reconnect to continue.', 'reauthentication_required');
     let response;
     try {
       response = await request(url, {
-        method, redirect: 'error', cache: 'no-store',
+        method, redirect: 'error', cache: 'no-store', signal,
         headers: { Authorization: 'Bearer ' + credentials.accessToken, ...(body ? { 'Content-Type': 'application/json' } : {}) },
         ...(body ? { body: JSON.stringify(body) } : {}),
       });
     } catch {
+      signal?.throwIfAborted();
       throw new GoogleError('Google Drive didn’t confirm the request. Check your connection and reload the month before trying again.', 'upstream_error');
     }
     const data = await response.json().catch(() => null);
@@ -108,9 +109,9 @@ export async function createGoogleDrive(credentials, request = fetch) {
   const folderFilter = "trashed = false and 'me' in owners and mimeType = '" + FOLDER_TYPE + "' and " + filterProperty('monthwell', FOLDER_PROPERTY.monthwell);
   const reportsFilter = folder => "trashed = false and 'me' in owners and mimeType = '" + SHEET_TYPE + "' and '" + folder + "' in parents and " + filterProperty('monthwell', 'report-v1');
 
-  const list = (q, pageSize, pageToken) => google(queryUrl(DRIVE_FILES, {
-    q, pageSize, pageToken, fields: 'nextPageToken,files(' + FILE_FIELDS + ')', spaces: 'drive',
-  }));
+  const list = (q, pageSize, pageToken, signal) => google(queryUrl(DRIVE_FILES, {
+    q, pageSize, pageToken, fields: 'nextPageToken,incompleteSearch,files(' + FILE_FIELDS + ')', spaces: 'drive',
+  }), 'GET', undefined, signal);
   const file = id => google(queryUrl(DRIVE_FILES + '/' + encoding(id), { fields: FILE_FIELDS }));
   const createFile = properties => google(queryUrl(DRIVE_FILES, { fields: FILE_FIELDS }), 'POST', properties);
 
@@ -138,15 +139,22 @@ export async function createGoogleDrive(credentials, request = fetch) {
     return checkedFolder(await createFile({ name: 'Monthwell', mimeType: FOLDER_TYPE, parents: ['root'], appProperties: FOLDER_PROPERTY }));
   }
 
-  async function listMonths(folder, pageToken, matchingMonths = []) {
+  async function listReports(folder, pageToken, signal) {
     if (!DRIVE_ID.test(folder)) throw new GoogleError('The Monthwell folder could not be opened.', 'invalid_folder');
-    const months = matchingMonths.filter(value => monthPattern.test(value));
-    const filter = months.length ? ' and (' + months.map(month => filterProperty('month', month)).join(' or ') + ')' : '';
-    const page = await list(reportsFilter(folder) + filter, 50, pageToken);
-    return {
-      months: (page.files ?? []).filter(isPrivate).map(item => item.appProperties?.month).filter(value => monthPattern.test(value ?? '')),
-      next: page.nextPageToken ?? null,
-    };
+    const page = await list(reportsFilter(folder), 100, pageToken, signal);
+    if (page.incompleteSearch) throw new GoogleError('Google Drive returned an incomplete list. Refresh your reports to try again.', 'incomplete_search');
+    const reports = [];
+    let unavailable = 0;
+    for (const item of page.files ?? []) {
+      const month = item.appProperties?.month;
+      if (item.mimeType === SHEET_TYPE && item.parents?.includes(folder) && item.appProperties?.monthwell === 'report-v1' &&
+          isPrivate(item) && monthPattern.test(month ?? '')) {
+        reports.push({ id: item.id, month, version: item.version ?? null });
+      } else {
+        unavailable++;
+      }
+    }
+    return { reports, unavailable, next: page.nextPageToken ?? null };
   }
 
   async function findMonth(folder, month) {
@@ -175,11 +183,12 @@ export async function createGoogleDrive(credentials, request = fetch) {
     return { sheetId: item.sheetId, title: item.title };
   }
 
-  function readCells(id, title) {
-    const range = "'" + title.replaceAll("'", "''") + "'!A1:H509";
-    return google(queryUrl(SHEETS + '/' + encoding(id) + '/values/' + encoding(range), { valueRenderOption: 'UNFORMATTED_VALUE' }));
+  function readCells(id, title, signal) {
+    const range = (title ? "'" + title.replaceAll("'", "''") + "'!" : '') + 'A1:H509';
+    return google(queryUrl(SHEETS + '/' + encoding(id) + '/values/' + encoding(range), { valueRenderOption: 'UNFORMATTED_VALUE' }),
+      'GET', undefined, signal);
   }
 
   const writeCells = (id, requests) => google(SHEETS + '/' + encoding(id) + ':batchUpdate', 'POST', { requests });
-  return { profile, getFolder, listMonths, findMonth, createMonth, sheetInfo, readCells, writeCells };
+  return { profile, getFolder, listReports, findMonth, createMonth, sheetInfo, readCells, writeCells };
 }

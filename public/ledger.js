@@ -13,9 +13,8 @@ class LedgerError extends Error {
   }
 }
 
-async function readMonth(drive, id, month) {
-  const sheet = await drive.sheetInfo(id);
-  const data = await drive.readCells(id, sheet.title);
+async function readMonth(drive, id, month, sheet = {}, signal) {
+  const data = await drive.readCells(id, sheet.title, signal);
   const values = data.values;
   if ((values == null && typeof data.range !== 'string') || (values != null && !Array.isArray(values))) throw new LedgerError('The monthly spreadsheet returned unreadable rows.');
   if (!values?.length) return { ...sheet, record: null, revision: null, rows: 0 };
@@ -87,7 +86,12 @@ async function recordRevision(record) {
 export async function loadReport(drive, folder, month) {
   const id = await drive.findMonth(folder.id, month);
   if (!id) return { record: null, revision: null };
-  const saved = await readMonth(drive, id, month);
+  return loadSavedReport(drive, { id, month });
+}
+
+export async function loadSavedReport(drive, { id, month }, signal) {
+  if (!DRIVE_ID.test(id ?? '')) throw new LedgerError('This monthly report could not be opened.');
+  const saved = await readMonth(drive, id, month, undefined, signal);
   return { record: saved.record, revision: saved.revision, url: urlFor(id) };
 }
 
@@ -107,7 +111,7 @@ export async function saveReport(drive, record, baseRevision) {
     let id = await drive.findMonth(folder.id, month);
     let current;
     if (id) {
-      current = await readMonth(drive, id, month);
+      current = await readMonth(drive, id, month, await drive.sheetInfo(id));
       if (current.revision === revision) return { folder, revision, url: urlFor(id) };
       if (current.revision !== (baseRevision ?? null)) {
         throw new LedgerError('The Drive copy changed. Export your draft or load the latest copy.', 'conflict');

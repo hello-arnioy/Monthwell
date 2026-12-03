@@ -2,6 +2,7 @@ import { categories, receiptMethods, currencies, monthPattern, defaultPriorities
 import { googleClientId } from '/config.js';
 import { authorizeGoogle, createGoogleDrive, loadGoogleProvider } from '/google.js';
 import { loadReport, saveReport } from '/ledger.js';
+import { findSavedReports, readSavedReports } from '/history.js';
 import { bangladeshIncomeYear, defaultTaxProfile, estimateBangladeshTax, summarizeBankIncome, taxpayerCategories } from '/tax.js';
 
 const $ = id => document.getElementById(id);
@@ -45,7 +46,7 @@ function node(tag, label, className) {
   return element;
 }
 
-const freshState = () => ({ started: false, currency: 'BDT', folder: null, months: {}, taxProfiles: {} });
+const freshState = () => ({ started: false, currency: 'BDT', folder: null, months: {}, taxProfiles: {}, history: null });
 let state = freshState();
 let driveClient = null;
 let googleProvider = null;
@@ -60,10 +61,8 @@ let view = 'overview';
 let editing = null;
 let pendingDelete = false;
 let driveBusy = false;
-let remoteMonths = [];
-let remoteToken = null;
+let historyController;
 let statusTimer;
-let taxHistory;
 
 function announce(message, clear = true) {
   const status = $('mainStatus');
@@ -126,7 +125,7 @@ function startTracking() {
     openDrive();
     return false;
   }
-  return !accountBusy;
+  return !accountBusy && !monthIsLoading(month);
 }
 
 function saveLocal(record) {
@@ -251,30 +250,48 @@ function renderDriveLabel() {
   $('railDriveState').textContent = label;
   $('railDriveState').title = label;
   $('driveLabel').textContent = !driveClient ? 'Connect Google' : reconnect ? 'Reconnect Google' : saved ? 'Saved to Drive' : 'Save to Drive';
-  $('topAdd').disabled = accountBusy;
+  $('topAdd').disabled = accountBusy || monthIsLoading(month);
+}
+
+function monthIsLoading(key) {
+  return Boolean(state.history?.loading && !state.months[key] &&
+    (!state.history.pendingMonths || state.history.pendingMonths.has(key)));
 }
 
 function render() {
   const record = current();
-  const totals = summarize(record.entries);
+  const pending = monthIsLoading(month);
+  const unavailable = state.history?.failedMonths.has(month) && !state.months[month];
+  const monthlyView = view === 'overview' || view === 'activity' || view === 'plan';
+  const notice = $('monthSyncNotice');
+  notice.hidden = !monthlyView || (!pending && !unavailable);
+  notice.textContent = pending ? 'Loading ' + monthLabel(month) + ' from Drive…' : 'This report could not be loaded. Try refreshing in All months.';
   displayMonthName();
+  $('monthControl').hidden = view === 'history';
   $('demoBanner').hidden = state.started;
-  $('overview').hidden = view !== 'overview';
-  $('analysis').hidden = view === 'activity' || view === 'tax';
+  $('overview').hidden = view !== 'overview' || pending || unavailable;
+  $('analysis').hidden = !['overview', 'plan'].includes(view) || pending || unavailable;
   $('distribution').hidden = view === 'plan';
   $('analysis').style.gridTemplateColumns = view === 'plan' ? 'minmax(0, 1fr)' : '';
-  $('activity').hidden = view === 'plan' || view === 'tax';
+  $('activity').hidden = !['overview', 'activity'].includes(view) || pending || unavailable;
   $('taxView').hidden = view !== 'tax';
-  renderTotals(record, totals);
-  renderPlan(record, totals);
-  renderEntries(record);
+  $('allMonths').hidden = view !== 'history';
+  if (view === 'overview' || view === 'plan') {
+    const totals = summarize(record.entries);
+    if (view === 'overview') renderTotals(record, totals);
+    renderPlan(record, totals);
+  }
+  if (view === 'overview' || view === 'activity') renderEntries(record);
   if (view === 'tax') renderTax();
+  if (view === 'history') renderAllMonths();
+  if ($('monthDialog').open) renderMonthPicker();
   renderDriveLabel();
 }
 
 const views = {
   overview: ['Overview', 'Monthly overview', 'Track your cash flow and give every part of your income a purpose.'],
   activity: ['Transactions', 'Transactions', 'Review and edit income, expenses, savings, and investments.'],
+  history: ['All months', 'All months', 'Review your monthly records from the Monthwell folder in Google Drive.'],
   plan: ['Budget plan', 'Budget plan', 'See what your income can cover and how much you can set aside.'],
   tax: ['Bangladesh tax', 'Bangladesh tax', 'Estimate annual income tax from recorded bank deposits.'],
 };
@@ -293,7 +310,6 @@ function setView(next) {
     else button.removeAttribute('aria-current');
   }
   render();
-  if (view === 'tax') void loadTaxHistory();
   window.scrollTo({ top: 0, behavior: 'instant' });
 }
 
@@ -308,8 +324,7 @@ async function selectMonth(value) {
   $('filter').value = 'all';
   announce('');
   render();
-  if (view === 'tax') await loadTaxHistory();
-  else if (driveClient && !state.months[value]?.dirty) await restoreMonth(value);
+  if (view !== 'tax' && driveClient && !state.months[value] && !state.history?.loading) await restoreMonth(value);
 }
 
 function stepMonth(offset) {
@@ -329,50 +344,132 @@ $('monthForm').addEventListener('submit', event => {
   void selectMonth(value);
 });
 
-function renderHistory() {
-  const localMonths = Object.keys(state.months).filter(m => monthPattern.test(m));
-  const months = [...new Set([...localMonths, ...remoteMonths])].sort().reverse();
+function renderMonthPicker() {
+  const months = [...new Set([...Object.keys(state.months), ...(state.history?.pendingMonths ?? [])])].sort().reverse();
   $('monthHistory').replaceChildren(...months.map(key => {
+    const item = state.months[key];
     const button = node('button');
     button.type = 'button';
     button.append(icon(node('span'), 'calendar'), node('span', monthLabel(key)),
-      node('small', remoteMonths.includes(key) || state.months[key]?.revision ? 'Drive' : 'Draft'));
+      node('small', item?.dirty ? 'Draft' : item ? 'Drive' : 'Loading…'));
     button.addEventListener('click', () => {
       $('monthDialog').close();
-      if (key === month && driveClient && !state.months[key]?.dirty) void restoreMonth(key);
-      else void selectMonth(key);
+      void selectMonth(key);
     });
     return button;
   }));
-  $('moreMonths').hidden = !remoteToken;
-}
-
-async function loadHistory(more = false) {
-  const client = driveClient;
-  if (!client || reconnect) return;
-  $('moreMonths').disabled = true;
-  try {
-    const folder = await client.getFolder();
-    if (!folder || driveClient !== client) return;
-    const result = await client.listMonths(folder.id, more ? remoteToken : null);
-    if (driveClient !== client) return;
-    remoteMonths = more ? [...remoteMonths, ...result.months] : result.months;
-    remoteToken = result.next;
-    renderHistory();
-  } catch (error) {
-    if (driveClient === client && $('monthDialog').open) $('monthHistory').append(node('small', error.message, 'field-note'));
-  } finally {
-    $('moreMonths').disabled = false;
-  }
 }
 
 $('chooseMonth').addEventListener('click', () => {
   $('monthForm').elements.month.value = month;
-  renderHistory();
+  renderMonthPicker();
   $('monthDialog').showModal();
-  void loadHistory();
 });
-$('moreMonths').addEventListener('click', () => { void loadHistory(true); });
+
+function renderAllMonths() {
+  const history = state.history;
+  const entries = state.started
+    ? Object.entries(state.months).sort(([a], [b]) => b.localeCompare(a))
+    : [[month, { record: demoRecord() }]];
+  const hasReports = entries.length > 0;
+  $('reportsTable').hidden = !hasReports;
+  $('reportsEmpty').hidden = hasReports || Boolean(history?.loading || history?.message);
+  $('refreshReports').hidden = !driveClient;
+  $('refreshReports').disabled = Boolean(history?.loading || reconnect);
+  $('reportsStatus').textContent = history?.loading
+    ? history.pendingMonths ? 'Checking ' + (history.total - history.pendingMonths.size) + ' of ' + history.total + ' reports…' : 'Finding your saved reports…'
+    : !state.started ? 'Connect Google to see your saved months.' : entries.length + (entries.length === 1 ? ' month in this view' : ' months in this view');
+  $('reportsNotice').textContent = history?.message ?? '';
+  $('reportsNotice').hidden = !history?.message;
+  $('reportsBody').replaceChildren(...entries.map(([key, item]) => {
+    const { record, dirty } = item;
+    const totals = summarize(record.entries);
+    const row = node('tr');
+    const period = node('td');
+    const review = node('button', monthLabel(key), 'text-button');
+    review.type = 'button';
+    review.setAttribute('aria-label', 'View transactions for ' + monthLabel(key));
+    review.addEventListener('click', () => {
+      $('filter').value = 'all';
+      void selectMonth(key);
+      setView('activity');
+    });
+    period.append(review);
+    if (dirty) period.append(node('small', 'Unsaved draft'));
+    else if (history?.failedMonths.has(key)) period.append(node('small', 'Last loaded version'));
+    row.append(period, ...[totals.income, totals.expenses, totals.savings].map(amount => node('td', money(amount, record.currency), 'right')));
+    return row;
+  }));
+}
+
+async function syncDriveHistory() {
+  const client = driveClient;
+  if (!client || reconnect || driveBusy || state.history?.loading) return;
+  const controller = new AbortController();
+  const { signal } = controller;
+  historyController = controller;
+  const history = { loading: true, pendingMonths: null, failedMonths: new Set(), total: 0, message: '' };
+  state.history = history;
+  const localBefore = { ...state.months };
+  render();
+  try {
+    const folder = await client.getFolder();
+    signal.throwIfAborted();
+    state.folder = folder;
+    const inventory = folder
+      ? await findSavedReports(client, folder.id, signal)
+      : { reports: [], duplicates: new Set(), unavailable: 0 };
+    signal.throwIfAborted();
+    const listed = new Set(inventory.reports.map(report => report.month));
+    const toRead = inventory.reports.filter(report => {
+      const item = state.months[report.month];
+      return !item?.dirty && !(report.version && item?.reportId === report.id && item?.reportVersion === report.version);
+    });
+    history.failedMonths = inventory.duplicates;
+    history.total = inventory.reports.length;
+    history.pendingMonths = new Set(toRead.map(report => report.month));
+    for (const [key, item] of Object.entries(localBefore)) {
+      if (!listed.has(key) && !item.dirty && state.months[key] === item) delete state.months[key];
+    }
+    render();
+    await readSavedReports(client, toRead, {
+      signal,
+      onBatch: batch => {
+        for (const { report, saved } of batch) {
+          const key = report.month;
+          history.pendingMonths.delete(key);
+          if (!saved?.record) {
+            history.failedMonths.add(key);
+            continue;
+          }
+          if (state.months[key] !== localBefore[key] || state.months[key]?.dirty) continue;
+          if (Object.keys(state.months).length === 0) state.currency = saved.record.currency;
+          state.months[key] = {
+            ...saved, dirty: false, reportId: report.id, reportVersion: report.version,
+          };
+        }
+        if (batch.length) render();
+      },
+    });
+    const problems = history.failedMonths.size + inventory.unavailable;
+    if (problems) history.message = problems + (problems === 1
+      ? ' report could not be opened. Check for duplicate, shared, or unreadable files in your Monthwell folder.'
+      : ' reports could not be opened. Check for duplicate, shared, or unreadable files in your Monthwell folder.');
+  } catch (error) {
+    if (signal.aborted) return;
+    reconnect = error.status === 'reauthentication_required';
+    history.message = error.message || 'Google Drive reports could not be loaded. Try refreshing.';
+  } finally {
+    if (!signal.aborted) {
+      history.loading = false;
+      render();
+      if ($('driveDialog').open) updateDriveDialog();
+    }
+  }
+}
+
+$('refreshReports').addEventListener('click', () => { void syncDriveHistory(); });
+$('reportsAdd').addEventListener('click', () => openEntry());
 
 const taxForm = $('taxForm');
 $('taxCategory').replaceChildren(...Object.entries(taxpayerCategories).map(([key, label]) => new Option(label, key)));
@@ -396,13 +493,16 @@ function taxDetail(label, value) {
 
 function renderTax() {
   const period = bangladeshIncomeYear(month);
-  const history = taxHistory?.client === driveClient && taxHistory?.start === period.start ? taxHistory : null;
+  const history = state.history;
   const profile = state.taxProfiles[period.start] ?? defaultTaxProfile;
-  taxForm.elements.category.value = profile.category;
-  taxForm.elements.dependents.value = profile.dependents;
-  taxForm.elements.newTaxpayer.checked = profile.newTaxpayer;
+  if (taxForm.dataset.incomeYear !== String(period.start)) {
+    taxForm.dataset.incomeYear = String(period.start);
+    taxForm.elements.category.value = profile.category;
+    taxForm.elements.dependents.value = profile.dependents;
+    taxForm.elements.newTaxpayer.checked = profile.newTaxpayer;
+  }
   $('taxPeriod').textContent = 'July ' + period.start + ' – June ' + (period.start + 1) + ' · Assessment ' + period.assessment + '–' + String(period.assessment + 1).slice(-2);
-  const records = state.started ? { ...history?.records } : { [month]: demoRecord() };
+  const records = state.started ? {} : { [month]: demoRecord() };
   for (const [key, item] of Object.entries(state.months)) records[key] = item.record;
   const months = period.months.filter(key => records[key]);
   const summaries = months.map(key => [key, summarizeBankIncome(records[key], state.started ? today : null)]);
@@ -460,67 +560,7 @@ function renderTax() {
   }
 }
 
-async function loadTaxHistory(refresh = false) {
-  const client = driveClient;
-  const period = bangladeshIncomeYear(month);
-  if (!client || reconnect || !period.supported) return;
-  const prior = taxHistory;
-  if (prior?.client === client && prior.start === period.start && (!refresh || prior.loading)) return;
-  const history = { client, start: period.start, records: prior?.client === client && prior.start === period.start ? { ...prior.records } : {}, loading: true };
-  taxHistory = history;
-  renderTax();
-  try {
-    const folder = await client.getFolder();
-    if (!folder || taxHistory !== history) return;
-    let token = null;
-    const keys = new Set();
-    do {
-      const result = await client.listMonths(folder.id, token, period.months);
-      for (const key of result.months) if (period.months.includes(key)) keys.add(key);
-      token = result.next;
-    } while (token && taxHistory === history);
-    const saved = [...keys];
-    const localVersions = { ...state.months };
-    history.records = {};
-    let failures = 0;
-    for (let index = 0; index < saved.length && taxHistory === history; index += 4) {
-      const batch = saved.slice(index, index + 4);
-      const results = await Promise.allSettled(batch.map(key => loadReport(client, folder, key)));
-      if (taxHistory !== history || driveClient !== client) return;
-      for (const [i, result] of results.entries()) {
-        const key = batch[i];
-        const local = localVersions[key];
-        if (result.status === 'fulfilled' && result.value.record) {
-          const { record, revision, url } = result.value;
-          history.records[key] = record;
-          if (local && !local.dirty && state.months[key] === local) state.months[key] = { record, revision, url, dirty: false };
-        } else {
-          failures++;
-          if (result.reason?.status === 'reauthentication_required') reconnect = true;
-        }
-      }
-    }
-    if (failures) history.message = 'Some saved reports could not be loaded. The estimate may be incomplete.';
-    if (refresh) {
-      for (const key of period.months) {
-        const local = localVersions[key];
-        if (local && !local.dirty && !keys.has(key) && state.months[key] === local) delete state.months[key];
-      }
-    }
-  } catch (error) {
-    if (taxHistory !== history) return;
-    if (error.status === 'reauthentication_required') reconnect = true;
-    history.message = 'Drive history unavailable. The estimate uses records open in this session.';
-  } finally {
-    history.loading = false;
-    if (taxHistory === history && view === 'tax') {
-      renderTax();
-      renderDriveLabel();
-    }
-  }
-}
-
-$('refreshTax').addEventListener('click', () => { void loadTaxHistory(true); });
+$('refreshTax').addEventListener('click', () => { void syncDriveHistory(); });
 
 const entryForm = $('entryForm');
 function updateReceiptFields() {
@@ -731,7 +771,7 @@ function updateDriveDialog() {
   $('driveConnect').textContent = !connected ? 'Connect Google Drive' : reconnect ? 'Reconnect Google' : 'Switch Google account';
   $('signOut').hidden = !connected;
   $('signOut').disabled = busy;
-  $('loadDrive').disabled = !folder || busy || reconnect;
+  $('loadDrive').disabled = !folder || busy || reconnect || state.history?.loading === true;
   $('saveDrive').disabled = !connected || busy || reconnect || !state.months[month]?.record;
 }
 
@@ -791,24 +831,22 @@ $('driveConnect').addEventListener('click', async () => {
       showDriveStatus('Account switch cancelled. Save your drafts before switching.');
       return;
     }
-    if (changed || !driveClient) {
+    const newAccount = changed || !driveClient;
+    historyController?.abort();
+    if (newAccount) {
       state = freshState();
-      remoteMonths = [];
-      remoteToken = null;
+      taxForm.removeAttribute('data-income-year');
+      taxForm.reset();
+    } else {
+      state.history = null;
     }
     driveClient = next;
-    taxHistory = null;
     reconnect = false;
     state.started = true;
     announce('');
-    render();
-    showDriveStatus('Checking your Monthwell folder…');
-    const folder = await next.getFolder();
-    state.folder = folder;
-    if (folder && !state.months[month]?.dirty) await restoreMonth(month, false, true);
-    else showDriveStatus(folder
-      ? 'Save the report for ' + monthLabel(month) + '.'
-      : 'Your first save creates a Monthwell folder in your Google Drive.');
+    $('driveDialog').close();
+    if (newAccount) setView('history');
+    void syncDriveHistory();
   } catch (error) {
     showDriveError(error);
   } finally {
@@ -821,19 +859,19 @@ $('driveConnect').addEventListener('click', async () => {
 $('signOut').addEventListener('click', () => {
   if (!driveClient || driveBusy || accountBusy) return;
   if (hasDrafts() && !window.confirm('Sign out and discard this account’s unsaved changes?')) return;
+  historyController?.abort();
   driveClient = null;
-  taxHistory = null;
   reconnect = false;
   state = freshState();
-  remoteMonths = [];
-  remoteToken = null;
+  taxForm.removeAttribute('data-income-year');
+  taxForm.reset();
   $('filter').value = 'all';
   $('driveDialog').close();
   render();
   announce('Signed out of Monthwell.');
 });
 
-async function restoreMonth(key, explicit = false, initial = false) {
+async function restoreMonth(key, explicit = false) {
   const client = driveClient;
   if (!client || reconnect || (explicit && (driveBusy || accountBusy))) return;
   const prior = state.months[key];
@@ -851,16 +889,16 @@ async function restoreMonth(key, explicit = false, initial = false) {
     const result = folder ? await loadReport(client, folder, key) : null;
     if (driveClient !== client || state.months[key] !== prior) return;
     if (!result?.record) {
-      if (explicit || initial) showDriveStatus('No saved report for ' + monthLabel(key) + ' in your Drive.');
+      if (explicit) showDriveStatus('No saved report for ' + monthLabel(key) + ' in your Drive.');
       return;
     }
     if (Object.keys(state.months).length === 0) state.currency = result.record.currency;
     state.months[key] = { record: result.record, revision: result.revision, url: result.url, dirty: false };
     if (month === key) render();
-    if (explicit || initial) showDriveStatus('Loaded ' + monthLabel(key) + ' from Drive.');
+    if (explicit) showDriveStatus('Loaded ' + monthLabel(key) + ' from Drive.');
   } catch (error) {
     if (driveClient !== client) return;
-    if (explicit || initial) showDriveError(error);
+    if (explicit) showDriveError(error);
     else {
       if (error.status === 'reauthentication_required') {
         reconnect = true;
@@ -891,7 +929,7 @@ $('saveDrive').addEventListener('click', async () => {
     state.months[key] = {
       record: latest.record, revision: result.revision, url: result.url, dirty: latest !== prior,
     };
-    renderDriveLabel();
+    render();
     showDriveStatus(latest === prior ? 'Saved ' + monthLabel(key) + ' to Google Drive.' : 'Saved the earlier version. Save again to include your latest edits.');
     announce(monthLabel(key) + ' saved to Google Drive.');
   } catch (error) {

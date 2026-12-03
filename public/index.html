@@ -17,6 +17,7 @@
     <nav class="navigation" aria-label="Workspace">
       <button class="nav-item selected" type="button" data-view="overview" aria-current="page"><span data-icon="grid"></span> Overview</button>
       <button class="nav-item" type="button" data-view="activity"><span data-icon="activity"></span> Transactions</button>
+      <button class="nav-item" type="button" data-view="history"><span data-icon="calendar"></span> All months</button>
       <button class="nav-item" type="button" data-view="plan"><span data-icon="pie"></span> Budget plan</button>
       <button class="nav-item" type="button" data-view="tax"><span data-icon="calculator"></span> Bangladesh tax</button>
     </nav>
@@ -42,7 +43,7 @@
   <main id="main">
     <section class="heading">
       <div><div class="eyebrow"><span class="live-dot"></span> PERSONAL FINANCE</div><h1 id="pageTitle">Monthly overview</h1><p id="pageDescription">Track your cash flow and give every part of your income a purpose.</p></div>
-      <div class="month-control">
+      <div class="month-control" id="monthControl">
         <button id="previousMonth" type="button" class="month-step" data-icon="chevronLeft" aria-label="Previous month"></button>
         <button id="chooseMonth" type="button" class="month-label"><span data-icon="calendar"></span><span id="monthName"></span></button>
         <button id="nextMonth" type="button" class="month-step" data-icon="chevronRight" aria-label="Next month"></button>
@@ -51,6 +52,7 @@
 
     <div id="demoBanner" class="demo-banner" hidden><span class="sample-icon" data-icon="sparkle"></span><div><strong>Sample month</strong><span>Explore with example numbers, then connect Google to start tracking.</span></div><button id="start" class="button light" type="button">Connect Google</button></div>
     <div id="mainStatus" role="status" hidden></div>
+    <p id="monthSyncNotice" class="history-notice" role="status" hidden></p>
 
     <section id="overview" aria-label="Monthly totals" class="metrics">
       <article class="metric"><span class="metric-icon income" data-icon="downLeft"></span><span class="metric-label">Take-home income</span><strong id="totalIncome"></strong><small id="incomeFoot"></small></article>
@@ -75,6 +77,13 @@
         <div class="investment"><span data-icon="trending"></span><div><strong id="investmentValue"></strong><small id="investmentPriority"></small></div></div>
         <button id="planDetails" type="button" class="text-button">Compare plans</button>
       </article>
+    </section>
+
+    <section class="panel transactions month-reports" id="allMonths" aria-label="All months" hidden>
+      <div class="panel-top"><div><h2>Monthly reports</h2><p id="reportsStatus" role="status"></p></div><button id="refreshReports" class="button light" type="button" hidden>Refresh from Drive</button></div>
+      <p id="reportsNotice" class="history-notice" role="status" hidden></p>
+      <div class="table-wrap" id="reportsTable" hidden><table><thead><tr><th scope="col">Month</th><th scope="col" class="right">Income</th><th scope="col" class="right">Expenses</th><th scope="col" class="right">Saved &amp; invested</th></tr></thead><tbody id="reportsBody"></tbody></table></div>
+      <div id="reportsEmpty" class="empty-state" hidden><span data-icon="calendar"></span><strong>No saved months yet</strong><small>Record your income or expenses, then use Save month to keep a report in Drive.</small><button type="button" class="button light" id="reportsAdd"><span data-icon="plus"></span> Add transaction</button></div>
     </section>
 
     <section id="taxView" aria-label="Bangladesh income tax estimate" hidden>
@@ -169,7 +178,6 @@
   <div class="dialog-fields">
     <label>Month<input name="month" type="month" required></label>
     <div id="monthHistory"></div>
-    <button id="moreMonths" class="button light" type="button" hidden>Load earlier Drive months</button>
   </div>
   <div class="dialog-actions"><button type="submit" class="button primary">Open month</button></div>
 </form>

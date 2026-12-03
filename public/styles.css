@@ -289,3 +289,16 @@ dialog::backdrop { background: #1a342974; }
   .tax-month .text-button { grid-column: 2; grid-row: 1 / 3; align-self: center; }
 }
 .receipt-tag { display: block; color: var(--muted); font-size: .79rem; font-weight: 500; margin-top: .16rem; }
+
+
+.history-notice { border-radius: .5rem; background: #edf3ed; color: var(--muted); padding: .62rem .7rem; margin-bottom: .8rem; font-size: .875rem; }
+.month-reports .history-notice { margin-inline: 1.16rem; }
+.month-reports td:first-child { font-weight: 675; }
+.month-reports td:first-child small { display: block; color: var(--muted); font-size: .78rem; font-weight: 480; margin-top: .13rem; }
+.month-reports td.right { font-weight: 590; }
+.month-reports .text-button { white-space: nowrap; }
+.month-reports td { padding-block: .7rem; }
+.month-reports td:last-child, .month-reports th:last-child { width: auto; }
+@media (max-width: 660px) {
+  .month-reports .history-notice { margin-inline: .83rem; }
+}
