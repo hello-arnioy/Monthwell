@@ -1,0 +1,21 @@
+{
+  "appId": "com.monthwell.mobile",
+  "appName": "Monthwell",
+  "webDir": "www",
+  "backgroundColor": "#f3f5ef",
+  "plugins": {
+    "SystemBars": {
+      "insetsHandling": "native",
+      "initialViewportFitValueHint": "cover",
+      "style": "LIGHT"
+    },
+    "SocialLogin": {
+      "providers": {
+        "google": true,
+        "apple": false,
+        "facebook": false,
+        "twitter": false
+      }
+    }
+  }
+}
