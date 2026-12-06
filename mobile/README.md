@@ -26,8 +26,8 @@ The client IDs are public identifiers. Leave client secrets and signing keys out
 
 ## Using the app
 
-- **Connect Google** to load your Monthwell folder. Use **Save month** when you finish editing a monthly report.
-- Bills and debt and savings changes save directly to Drive. Monthly drafts stay in the open app session until saved.
+- **Connect Google** to load your Monthwell folder. Transaction and budget edits sync automatically.
+- Bills and debt and savings changes save directly to Drive. Pending monthly changes stay on the device and resume syncing when the same Google account reconnects.
 - Reports and calendar reminders use the device share sheet. Bill reminders also appear in Monthwell when you open the app.
 
 The app source is in `web/`. The built interface is in `www/`. Run `npm test` to check the financial calculations, Drive report handling and mobile Google request adapter. Run `npm run sync` to apply source changes to both native projects.

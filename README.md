@@ -4,7 +4,7 @@
 - The Android and iOS source projects are in [mobile/](mobile/). See the [mobile build and Google setup instructions](mobile/README.md).
 - The [Android test APK](release/Monthwell-Test.apk) and [Google Play listing materials](release/google-play/) are in [release/](release/).
 
-Open the app and choose **Connect Google**. Choose a Google account and grant access to the files Monthwell creates. On the first **Save month**, Monthwell creates a private **Monthwell** folder under My Drive. Each report is saved as a Google Sheet named `Monthwell · YYYY-MM`. Connecting Google loads all saved reports from that folder into **All months**. Select a month to open its transactions, or use the month selector from other views. Drafts stay in the active tab until you save, and they clear when you sign out or switch accounts.
+Open the app and choose **Connect Google**. Choose a Google account and grant access to the files Monthwell creates. On the first successful sync, Monthwell creates a private **Monthwell** folder under My Drive. Each report is saved as a Google Sheet named `Monthwell · YYYY-MM`. Connecting Google loads all saved reports from that folder into **All months**. Select a month to open its transactions, or use the month selector from other views. Transactions and budget edits sync automatically. If a change is still pending when you close the app, Monthwell keeps it on this device and resumes syncing after you reconnect with the same Google account.
 
 Budget calculations use take-home income, essential spending, discretionary spending, emergency savings and high-interest debt. The initial currency is BDT. Change it in **Budget inputs** before entering transactions.
 

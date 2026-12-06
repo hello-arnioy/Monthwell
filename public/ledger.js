@@ -105,16 +105,25 @@ export async function loadSavedReport(drive, { id, month }, signal) {
   return { record: saved.record, revision: saved.revision, url: urlFor(id) };
 }
 
-export async function saveReport(drive, record, baseRevision) {
+function normalizeReport(record) {
   const { month, currency, priorities } = record;
   if (!validateMonth(record, month)) throw new LedgerError('Review your entries and try saving again.');
-  const normalized = { month, currency, priorities: {
+  return { month, currency, priorities: {
     essentials: priorities.essentials, emergency: priorities.emergency, debt: priorities.debt,
   }, entries: record.entries.map(({ id, date, name, type, category, amount, receivedAs, taxBasisBdt }) => ({
     id, date, name, type, category, amount,
     ...(receivedAs === undefined ? {} : { receivedAs }),
     ...(taxBasisBdt === undefined ? {} : { taxBasisBdt }),
   })) };
+}
+
+export function monthlyRevision(record) {
+  return recordRevision(normalizeReport(record));
+}
+
+export async function saveReport(drive, record, baseRevision, retryRevisions = []) {
+  const { month } = record;
+  const normalized = normalizeReport(record);
   const revision = await recordRevision(normalized);
   const save = async () => {
     const folder = await drive.getFolder(true);
@@ -123,7 +132,7 @@ export async function saveReport(drive, record, baseRevision) {
     if (id) {
       current = await readMonth(drive, id, month, await drive.sheetInfo(id));
       if (current.revision === revision) return { folder, revision, url: urlFor(id) };
-      if (current.revision !== (baseRevision ?? null)) {
+      if (current.revision !== (baseRevision ?? null) && !retryRevisions.includes(current.revision)) {
         throw new LedgerError('The Drive copy changed. Export your draft or load the latest copy.', 'conflict');
       }
     } else {

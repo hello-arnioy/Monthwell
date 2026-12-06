@@ -1,7 +1,8 @@
 import { categories, transactionSources, currencies, monthPattern, defaultPriorities, decimalPlaces, minorUnits, validateMonth, summarize, recommend } from '/budget.js';
 import * as googleConfig from '/config.js';
 import { authorizeGoogle, createGoogleDrive, loadGoogleProvider, rememberGoogle, restoreGoogle, signOutGoogle } from '/google.js';
-import { loadReport, saveReport } from '/ledger.js';
+import { loadReport, monthlyRevision, saveReport } from '/ledger.js';
+import { clearMonthDraft, readMonthDrafts, writeMonthDraft } from '/month-drafts.js';
 import { billCalendar, billEntryId, billsForMonth, changeBill, loadBills, nextBillMonth, saveBills } from '/bills.js';
 import { setupBalanceView } from '/balances-view.js';
 import { findSavedReports, readSavedReports } from '/history.js';
@@ -79,6 +80,8 @@ let driveBusy = false;
 let savingMonth = null;
 let historyController;
 let statusTimer;
+let monthSyncTimer;
+const failedDrafts = new Map();
 
 function announce(message, clear = true, tone = 'info') {
   const status = $('mainStatus');
@@ -95,12 +98,12 @@ $('dismissStatus').addEventListener('click', () => {
   $('pageTitle').focus({ preventScroll: true });
 });
 
-function hasDrafts() {
-  return Object.values(state.months).some(item => item.dirty);
+function hasUnbackedDrafts() {
+  return Object.values(state.months).some(item => item.dirty && !item.backedUp);
 }
 
 window.addEventListener('beforeunload', event => {
-  if (hasDrafts() || state.bills.saving || balances.saving) {
+  if (hasUnbackedDrafts() || state.bills.saving || balances.saving) {
     event.preventDefault();
     event.returnValue = '';
   }
@@ -152,10 +155,47 @@ function startTracking() {
 
 function saveLocal(record) {
   const previous = state.months[record.month];
-  state.months[record.month] = { ...previous, record, dirty: true };
-  announce('Draft updated. Use Save month to keep your changes in Drive.');
+  const draft = { ...previous, record, dirty: true, draftId: crypto.randomUUID() };
+  draft.backedUp = writeMonthDraft(driveClient.profile.id, draft, previous?.backedUp ? previous.draftId : null);
+  state.months[record.month] = draft;
+  failedDrafts.delete(record.month);
+  if (draft.backedUp) {
+    const message = reconnect ? 'Reconnect Google to sync.' : navigator.onLine === false
+      ? 'Sync will resume when you are online.' : 'Syncing to Google Drive.';
+    announce('Saved on this device. ' + message);
+  }
+  else announce('Device backup is unavailable. Keep Monthwell open until Google Drive confirms the save.', false, 'error');
   render();
+  queueMonthSync();
 }
+
+function nextSyncTime(key, item) {
+  const failure = failedDrafts.get(key);
+  return failure?.draftId === item.draftId ? failure.retryAt : 0;
+}
+
+function queueMonthSync() {
+  clearTimeout(monthSyncTimer);
+  if (!driveClient || reconnect || accountBusy || driveBusy || state.history?.loading || navigator.onLine === false) return;
+  let pending;
+  let earliest = Infinity;
+  for (const [key, item] of Object.entries(state.months)) {
+    if (!item.dirty || monthIsLoading(key)) continue;
+    const retryAt = nextSyncTime(key, item);
+    if (retryAt >= earliest) continue;
+    pending = key;
+    earliest = retryAt;
+  }
+  if (pending) monthSyncTimer = setTimeout(() => { void saveMonth(pending, true); }, Math.max(450, earliest - Date.now()));
+}
+
+window.addEventListener('online', () => {
+  for (const [key, failure] of failedDrafts) {
+    if (Number.isFinite(failure.retryAt)) failedDrafts.delete(key);
+  }
+  queueMonthSync();
+});
+window.addEventListener('focus', queueMonthSync);
 
 function legendItem(label, value, color) {
   const row = node('div', null, 'legend-row');
@@ -382,7 +422,7 @@ function renderDriveLabel() {
   header.disabled = accountBusy || (quickSave && driveBusy);
   $('monthState').hidden = !dirty && !saved;
   $('monthState').dataset.state = dirty ? 'draft' : 'saved';
-  $('monthState').textContent = dirty ? 'Unsaved draft' : 'Saved to Drive';
+  $('monthState').textContent = dirty ? (local.backedUp ? 'Pending sync' : 'Unsaved changes') : 'Saved to Drive';
   $('topAdd').disabled = accountBusy || monthIsLoading(month) || Boolean(monthIsUnavailable(month));
 }
 
@@ -551,7 +591,7 @@ function renderAllMonths() {
   $('reportsNotice').textContent = history?.message ?? '';
   $('reportsNotice').hidden = !history?.message;
   $('reportsBody').replaceChildren(...entries.map(([key, item]) => {
-    const { record, dirty } = item;
+    const { record, dirty, backedUp } = item;
     const totals = summarize(record.entries);
     const row = node('tr');
     row.setAttribute('role', 'row');
@@ -566,7 +606,7 @@ function renderAllMonths() {
       setView('activity');
     });
     period.append(review);
-    if (dirty) period.append(node('small', 'Unsaved draft'));
+    if (dirty) period.append(node('small', backedUp ? 'Pending sync' : 'Unsaved changes'));
     else if (history?.failedMonths.has(key)) period.append(node('small', 'Last loaded version'));
     const figures = [['Income', totals.income], ['Expenses', totals.expenses], ['Saved & invested', totals.savings]];
     row.append(period, ...figures.map(([label, amount]) => {
@@ -876,6 +916,7 @@ async function syncDriveHistory() {
       history.loading = false;
       render();
       if ($('driveDialog').open) updateDriveDialog();
+      queueMonthSync();
     }
   }
 }
@@ -1302,12 +1343,16 @@ function connectDrive(next, openReports) {
   historyController?.abort();
   if (newAccount) {
     state = freshState();
+    state.months = readMonthDrafts(next.profile.id);
+    const restored = state.months[month] ?? Object.values(state.months)[0];
+    if (restored) state.currency = restored.record.currency;
     taxForm.removeAttribute('data-income-year');
     taxForm.reset();
   } else {
     state.history = null;
   }
   driveClient = next;
+  failedDrafts.clear();
   balances.connect(next);
   reconnect = false;
   state.started = true;
@@ -1343,13 +1388,14 @@ async function restoreDriveConnection() {
     accountBusy = false;
     render();
     updateDriveDialog();
+    queueMonthSync();
   }
 }
 
 $('driveConnect').addEventListener('click', async () => {
   if (accountBusy || driveBusy || state.bills.saving || balances.saving || !googleProvider) return;
   if (persistentGoogle) {
-    if (hasDrafts() && !window.confirm('Google sign-in reloads Monthwell. Continue and discard your unsaved changes?')) return;
+    if (hasUnbackedDrafts() && !window.confirm('Some changes could not be backed up on this device. Continue to Google sign-in and discard those changes?')) return;
     window.location.assign('/auth/google/start');
     return;
   }
@@ -1360,8 +1406,8 @@ $('driveConnect').addEventListener('click', async () => {
   try {
     const credentials = await authorizeGoogle(googleProvider, googleClientId);
     const next = await createGoogleDrive(credentials);
-    if (driveClient && driveClient.profile.id !== next.profile.id && hasDrafts() &&
-        !window.confirm('Switch Google accounts and discard this account’s unsaved changes?')) {
+    if (driveClient && driveClient.profile.id !== next.profile.id && hasUnbackedDrafts() &&
+        !window.confirm('Some changes could not be backed up on this device. Switch accounts and discard those changes?')) {
       showDriveStatus('Account switch cancelled. Save your drafts before switching.');
       return;
     }
@@ -1373,13 +1419,16 @@ $('driveConnect').addEventListener('click', async () => {
     accountBusy = false;
     render();
     updateDriveDialog();
+    queueMonthSync();
   }
 });
 
 $('signOut').addEventListener('click', async () => {
   if (!driveClient || driveBusy || accountBusy || state.bills.saving || balances.saving) return;
-  if (hasDrafts() && !window.confirm('Sign out and discard this account’s unsaved changes?')) return;
+  if (hasUnbackedDrafts() && !window.confirm('Some changes could not be backed up on this device. Sign out and discard those changes?')) return;
   historyController?.abort();
+  clearTimeout(monthSyncTimer);
+  failedDrafts.clear();
   driveClient = null;
   balances.connect(null);
   reconnect = false;
@@ -1429,6 +1478,8 @@ async function restoreMonth(key, explicit = false) {
     }
     if (Object.keys(state.months).length === 0) state.currency = result.record.currency;
     state.months[key] = { record: result.record, revision: result.revision, url: result.url, dirty: false };
+    clearMonthDraft(client.profile.id, key, prior?.draftId);
+    failedDrafts.delete(key);
     if (month === key) render();
     if (explicit) showDriveStatus('Loaded ' + monthLabel(key) + ' from Drive.');
   } catch (error) {
@@ -1446,42 +1497,74 @@ async function restoreMonth(key, explicit = false) {
     else readingMonths.delete(key);
     if (client === driveClient && month === key) render();
     updateDriveDialog();
+    queueMonthSync();
   }
 }
 
 $('loadDrive').addEventListener('click', () => { void restoreMonth(month, true); });
 $('saveDrive').addEventListener('click', () => { void saveCurrentMonth(); });
-async function saveCurrentMonth() {
-  if (driveBusy || accountBusy || !driveClient || reconnect || monthIsLoading(month) || !state.months[month]?.record) return;
-  const client = driveClient;
-  const key = month;
+function saveCurrentMonth() {
+  return saveMonth(month);
+}
+
+async function saveMonth(key, automatic = false) {
   const prior = state.months[key];
+  if (driveBusy || accountBusy || !driveClient || reconnect || monthIsLoading(key) || !prior?.record ||
+      (automatic && (!prior.dirty || navigator.onLine === false || nextSyncTime(key, prior) > Date.now()))) return;
+  const client = driveClient;
+  const account = client.profile.id;
   driveBusy = true;
   savingMonth = key;
   showDriveStatus('Saving ' + monthLabel(key) + '…');
   updateDriveDialog();
   renderDriveLabel();
   try {
-    const result = await saveReport(client, prior.record, prior.revision);
+    const retryRevisions = prior.retryRevisions ?? [];
+    if (prior.dirty) {
+      const revision = await monthlyRevision(prior.record);
+      const attempted = [...new Set([...retryRevisions, revision])].slice(-8);
+      const draft = state.months[key];
+      draft.retryRevisions = attempted;
+      if (draft.backedUp) writeMonthDraft(account, draft, draft.draftId);
+    }
+    const result = await saveReport(client, prior.record, prior.revision, retryRevisions);
     if (driveClient !== client) return;
     state.folder = result.folder;
     const latest = state.months[key];
-    state.months[key] = {
-      record: latest.record, revision: result.revision, url: result.url, dirty: latest !== prior,
-    };
-    showDriveStatus(latest === prior ? 'Saved ' + monthLabel(key) + ' to Google Drive.' : 'Saved the earlier version. Save again to include your latest edits.');
-    if (latest === prior) announce(monthLabel(key) + ' saved to Google Drive.', true, 'success');
-    else announce('The draft changed while saving. Use Save month again to include your latest edits.', false);
+    const current = latest === prior;
+    if (current) {
+      clearMonthDraft(account, key, prior.draftId);
+      state.months[key] = { record: prior.record, revision: result.revision, url: result.url, dirty: false };
+    } else {
+      latest.revision = result.revision;
+      latest.url = result.url;
+      latest.retryRevisions = [];
+      if (latest.backedUp) latest.backedUp = writeMonthDraft(account, latest, latest.draftId);
+    }
+    failedDrafts.delete(key);
+    showDriveStatus(current ? 'Saved ' + monthLabel(key) + ' to Google Drive.' : 'Syncing your latest changes…');
+    if (current && (!automatic || key === month)) announce(monthLabel(key) + ' saved to Google Drive.', true, 'success');
   } catch (error) {
     if (driveClient === client) {
+      const last = failedDrafts.get(key);
+      const attempts = last?.draftId === prior.draftId ? last.attempts + 1 : 1;
+      const retry = prior.dirty && ['upstream_error', 'rate_limited'].includes(error.status);
+      const retryAt = retry ? Date.now() + Math.min(3_000 * 2 ** (attempts - 1), 60_000) : Infinity;
+      failedDrafts.set(key, { draftId: prior.draftId, attempts, retryAt });
+      const draft = state.months[key];
+      const recovery = draft?.backedUp ? ' Your changes are saved on this device.' : '';
+      const message = retry ? 'Google Drive is temporarily unavailable. Monthwell will retry.' :
+        error.message || 'The month couldn’t be saved. Try again.';
       showDriveError(error);
-      if (!$('driveDialog').open) announce(error.message || 'The month couldn’t be saved. Try again.', false, 'error');
+      showDriveStatus(message + recovery, 'error');
+      if (!$('driveDialog').open && (!automatic || attempts === 1)) announce(message + recovery, false, 'error');
     }
   } finally {
     driveBusy = false;
     savingMonth = null;
     render();
     updateDriveDialog();
+    queueMonthSync();
   }
 }
 
@@ -1502,6 +1585,7 @@ const balances = setupBalanceView({
     renderDriveLabel();
   },
 });
+$('viewBalanceSummary').addEventListener('click', () => setView('balances'));
 setView(viewFromLocation(), { push: false, focus: false });
 prepareGoogleProvider();
 void restoreDriveConnection();

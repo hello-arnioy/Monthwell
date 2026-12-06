@@ -12,6 +12,7 @@ const paths = {
   '/history.js': ['text/javascript; charset=utf-8', 'history.js'],
   '/tax.js': ['text/javascript; charset=utf-8', 'tax.js'],
   '/ledger.js': ['text/javascript; charset=utf-8', 'ledger.js'],
+  '/month-drafts.js': ['text/javascript; charset=utf-8', 'month-drafts.js'],
   '/bills.js': ['text/javascript; charset=utf-8', 'bills.js'],
   '/balances.js': ['text/javascript; charset=utf-8', 'balances.js'],
   '/balances-view.js': ['text/javascript; charset=utf-8', 'balances-view.js'],

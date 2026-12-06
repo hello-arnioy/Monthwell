@@ -453,9 +453,9 @@ dialog::backdrop { background: #15291fe0; }
 .balances-toolbar p:empty { display: none; }
 .balance-metrics { display: grid; gap: var(--space-4); }
 .balance-metrics { grid-template-columns: repeat(3, minmax(0, 1fr)); margin-bottom: var(--space-4); }
-.balance-metric h2 { color: var(--muted); font-size: .875rem; font-weight: 650; }
+.balance-metric :is(h2, h3) { color: var(--muted); font-size: .875rem; font-weight: 650; }
 .balance-metric-savings { background: var(--lime-wash); border-color: var(--lime-border); }
-.balance-metric-savings h2 { color: var(--lime-ink); }
+.balance-metric-savings :is(h2, h3) { color: var(--lime-ink); }
 .balance-amounts, .balance-list { display: grid; gap: var(--space-2); margin: var(--space-2) 0 0; padding: 0; list-style: none; }
 .balance-amounts li { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--space-1) var(--space-2); }
 .balance-amounts strong { font-size: clamp(1.375rem, 2.5vw, 2rem); font-weight: 740; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
@@ -544,7 +544,6 @@ dialog::backdrop { background: #15291fe0; }
   .bill-reminders { grid-template-columns: auto minmax(0, 1fr); }
   .bill-reminders .button { grid-column: 2; justify-self: start; }
   .balance-metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-2); }
-  .balance-metric-savings { grid-column: 1 / -1; }
   .balance-row { grid-template-columns: minmax(0, 1fr) minmax(4rem, 35%) auto; }
 }
 
@@ -559,7 +558,7 @@ dialog::backdrop { background: #15291fe0; }
 .more-nav { display: grid; gap: var(--space-1); }
 .more-nav .nav-item { min-height: 3.5rem; padding-inline: var(--space-4); font-size: 1rem; }
 .more-nav .nav-item + .nav-item { border-top: 1px solid var(--border); }
-.balance-tabs { display: grid; grid-template-columns: 1fr 1fr 1.45fr; gap: var(--space-1); margin-bottom: var(--space-4); padding: var(--space-1); border: 1px solid var(--border); border-radius: .75rem; background: var(--paper); }
+.balance-tabs { display: grid; grid-template-columns: 1.45fr 1fr 1fr; gap: var(--space-1); margin-bottom: var(--space-4); padding: var(--space-1); border: 1px solid var(--border); border-radius: .75rem; background: var(--paper); }
 .balance-tab { min-height: 2.75rem; padding: var(--space-2) var(--space-3); border: 1px solid transparent; border-radius: .5rem; background: transparent; color: var(--muted); font-weight: 650; }
 .balance-tab:hover { background: var(--lime-soft); color: var(--ink); }
 .balance-tab[aria-selected="true"] { background: var(--lime-soft); border-color: var(--lime); color: var(--ink); }
@@ -600,3 +599,13 @@ dialog::backdrop { background: #15291fe0; }
 @container (max-width: 54rem) {
   .prize-bond-grid { grid-template-columns: minmax(0, 1fr); }
 }
+
+.overview-balance-summary { margin-bottom: var(--space-4); }
+.summary-heading { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: var(--space-2); margin-bottom: var(--space-3); }
+.summary-heading h2 { font-size: 1.2rem; }
+.overview-balance-summary .balance-metrics { margin-bottom: 0; }
+.liability-groups { display: grid; gap: var(--space-4); }
+.liability-group + .liability-group { border-top: 1px solid var(--border); padding-top: var(--space-4); }
+.liability-group h3 { font-size: 1rem; margin-bottom: var(--space-2); }
+.liability-group .balance-list { margin-top: var(--space-1); }
+.balance-tab { line-height: 1.25; }

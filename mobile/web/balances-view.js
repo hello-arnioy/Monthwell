@@ -1,5 +1,5 @@
 import { currencies, decimalPlaces, minorUnits } from './budget.js';
-import { balanceAmount, balanceTotals, balanceTypes, changeDpsPayment, dpsDue, loadBalances, saveBalances, validBalance } from './balances.js';
+import { balanceAmount, balanceTotals, balanceTypes, changeDpsPayment, dpsDue, liabilityGroup, loadBalances, saveBalances, validBalance } from './balances.js';
 import { setupPrizeBonds } from './prize-bonds-view.js';
 import { newEntryId } from './ids.js';
 
@@ -23,7 +23,8 @@ export function setupBalanceView({ $, node, icon, money, openDrive, driveStatus,
   const dialog = $('balanceDialog');
   const form = $('balanceForm');
   const addButtons = { debt: $('addDebt'), savings: $('addSavings') };
-  const listIds = { debt: 'debtBalances', savings: 'savingsBalances' };
+  const listIds = { debt: 'debtBalances', dues: 'duesBalances', loans: 'loansBalances', savings: 'savingsBalances' };
+  const metricGroups = [...document.querySelectorAll('[data-balance-metric]')];
   let session;
   let kind;
   let editing;
@@ -70,9 +71,8 @@ export function setupBalanceView({ $, node, icon, money, openDrive, driveStatus,
     prizeBonds.reset(clearBondDraft);
     if (dialog.open) dialog.close();
     if (paymentDialog.open) paymentDialog.close();
-    for (const id of [...Object.values(listIds), 'debtBalanceTotal', 'installmentTotal', 'savingsBalanceTotal']) {
-      $(id).replaceChildren();
-    }
+    for (const id of Object.values(listIds)) $(id).replaceChildren();
+    for (const metric of metricGroups) metric.replaceChildren();
   }
   connect(null);
   form.elements.currency.replaceChildren(...currencies.map(key => new Option(key, key)));
@@ -81,9 +81,9 @@ export function setupBalanceView({ $, node, icon, money, openDrive, driveStatus,
     return money(amount, entry.currency) + ' ' + entry.currency;
   }
 
-  function renderAmount(id, totals, currency) {
+  function renderAmount(list, totals, currency) {
     const values = totals.size ? totals : new Map([[currency, 0]]);
-    $(id).replaceChildren(...[...values.entries()].sort(([a], [b]) => a.localeCompare(b)).map(([code, amount]) => {
+    list.replaceChildren(...[...values.entries()].sort(([a], [b]) => a.localeCompare(b)).map(([code, amount]) => {
       const line = node('li');
       line.append(node('strong', money(amount, code)), node('span', code));
       return line;
@@ -169,32 +169,39 @@ export function setupBalanceView({ $, node, icon, money, openDrive, driveStatus,
     $('dpsReminderText').textContent = due.length === 1
       ? due[0].name + ' · ' + formatted(due[0], due[0].monthly)
       : due.length + ' installments to review';
+    $('overviewBalances').hidden = !overview;
     if (view.hidden && !overview) return;
+    const data = drive ? entries : sampleBalances;
+    const available = !drive || loaded;
+    $('overviewBalanceMetrics').hidden = !available;
+    $('balanceMetrics').hidden = !available;
+    $('overviewBalanceStatus').hidden = available;
+    $('overviewBalanceStatus').textContent = error || (expired ? 'Reconnect Google Drive to load your balances.' :
+      'Loading your balances from Google Drive…');
     if (drive && !loaded && !loading && !error && !busy && !expired) {
       void refresh();
       return;
     }
+    if (available) {
+      const totals = balanceTotals(data);
+      for (const list of metricGroups) {
+        const metric = list.dataset.balanceMetric;
+        renderAmount(list, totals[metric], metric === 'bonds' ? 'BDT' : currency);
+      }
+    }
     if (view.hidden) return;
-    const data = drive ? entries : sampleBalances;
-    const available = !drive || loaded;
     const disabled = busy || saving || loading || Boolean(drive && !expired && (!loaded || error));
+    for (const button of Object.values(addButtons)) button.disabled = disabled;
     $('refreshBalances').hidden = !drive;
     $('refreshBalances').disabled = busy || loading || saving || expired;
     $('balancesStatus').textContent = !drive ? 'Sample balances. Connect Google Drive to add your own.' :
-      loading ? 'Loading your balances from Drive…' : expired ? 'Reconnect Google Drive to continue.' :
-        loaded ? 'Update balances here as you repay debts or add to savings.' : '';
+      loading ? 'Loading your balances from Drive…' : expired ? 'Reconnect Google Drive to continue.' : '';
     $('balancesNotice').hidden = !error;
     $('balancesNotice').textContent = error;
-    $('balanceMetrics').hidden = !available;
-    if (available) {
-      const totals = balanceTotals(data);
-      renderAmount('debtBalanceTotal', totals.debt, currency);
-      renderAmount('installmentTotal', totals.installments, currency);
-      renderAmount('savingsBalanceTotal', totals.savings, currency);
-    }
     for (const [group, id] of Object.entries(listIds)) {
-      const entriesInGroup = data.filter(entry => entry.kind === group && entry.type !== 'prizebond').sort((a, b) => a.name.localeCompare(b.name));
-      addButtons[group].disabled = disabled;
+      const entriesInGroup = data.filter(entry => entry.type !== 'prizebond' &&
+        (entry.kind === 'debt' ? liabilityGroup(entry.type) : entry.kind) === group)
+        .sort((a, b) => a.name.localeCompare(b.name));
       $(id).replaceChildren(...entriesInGroup.map(entry => renderEntry(entry, disabled)));
       $(id + 'Empty').hidden = !available || entriesInGroup.length > 0;
     }
@@ -263,10 +270,10 @@ export function setupBalanceView({ $, node, icon, money, openDrive, driveStatus,
     fields.monthly.value = editing?.monthly ? (editing.monthly / 10 ** decimals).toFixed(decimals) : '';
     fields.date.value = editing?.date ?? '';
     fields.starts.value = editing?.starts || todayMonth();
-    $('balanceFormTitle').textContent = (editing ? 'Edit ' : 'Add ') + kind;
+    $('balanceFormTitle').textContent = (editing ? 'Edit ' : 'Add ') + (kind === 'debt' ? 'debt, due or loan' : 'savings');
     $('balanceFormDescription').textContent = kind === 'debt' ? 'Enter the amount you still owe.' : 'Enter how much you have saved so far.';
     $('balanceAmountLabel').textContent = kind === 'debt' ? 'Outstanding balance' : 'Current balance';
-    $('saveBalance').textContent = 'Save ' + kind;
+    $('saveBalance').textContent = kind === 'debt' ? 'Save balance' : 'Save savings';
     $('deleteBalance').hidden = !editing;
     $('deleteBalance').textContent = 'Delete';
     $('balanceDeleteNote').hidden = true;
@@ -313,7 +320,8 @@ export function setupBalanceView({ $, node, icon, money, openDrive, driveStatus,
   function store(entry) {
     const entries = editing ? session.entries.flatMap(item => item.id === entryId ? (entry ? [entry] : []) : [item]) :
       [...session.entries, entry];
-    const label = kind === 'debt' ? 'Debt' : 'Savings';
+    const type = entry?.type ?? editing?.type;
+    const label = kind === 'debt' ? balanceTypes.debt[type] : 'Savings';
     void persist(entries, dialog, form, $('balanceError'), entry ? label + ' saved to Google Drive.' : label + ' removed.');
   }
 

@@ -72,6 +72,19 @@
       <article class="metric"><span class="metric-icon savings" data-icon="trending"></span><span class="metric-label">Saved &amp; invested</span><strong id="totalSaved"></strong><small id="savedFoot"></small></article>
     </section>
 
+    <section id="overviewBalances" class="overview-balance-summary" aria-labelledby="overviewBalancesTitle" hidden>
+      <div class="summary-heading"><h2 id="overviewBalancesTitle">Balance summary</h2><button class="button light" id="viewBalanceSummary" type="button">View balances</button></div>
+      <p id="overviewBalanceStatus" class="field-note" role="status"></p>
+      <div id="overviewBalanceMetrics" class="balance-metrics">
+        <article class="panel balance-metric"><h3>Outstanding debt</h3><ul data-balance-metric="debt" class="balance-amounts"></ul></article>
+        <article class="panel balance-metric"><h3>Outstanding dues</h3><ul data-balance-metric="dues" class="balance-amounts"></ul></article>
+        <article class="panel balance-metric"><h3>Loans &amp; EMI balances</h3><ul data-balance-metric="loans" class="balance-amounts"></ul></article>
+        <article class="panel balance-metric"><h3>Monthly installments</h3><ul data-balance-metric="installments" class="balance-amounts"></ul></article>
+        <article class="panel balance-metric balance-metric-savings"><h3>Total savings</h3><ul data-balance-metric="savings" class="balance-amounts"></ul></article>
+        <article class="panel balance-metric"><h3>Prize bonds</h3><ul data-balance-metric="bonds" class="balance-amounts"></ul></article>
+      </div>
+    </section>
+
     <section id="billReminders" class="bill-reminders" aria-labelledby="billReminderTitle" hidden>
       <span class="bill-reminder-icon" data-icon="bell"></span>
       <div><h2 id="billReminderTitle">Bill reminders</h2><ul id="billReminderItems"></ul></div>
@@ -111,7 +124,7 @@
       <div class="panel-top"><div><h2>Monthly reports</h2><p id="reportsStatus" role="status"></p></div><button id="refreshReports" class="button light" type="button" hidden>Refresh from Drive</button></div>
       <p id="reportsNotice" class="history-notice" role="status" hidden></p>
       <div class="table-wrap" id="reportsTable" hidden><table role="table"><thead role="rowgroup"><tr role="row"><th role="columnheader" scope="col">Month</th><th role="columnheader" scope="col" class="right">Income</th><th role="columnheader" scope="col" class="right">Expenses</th><th role="columnheader" scope="col" class="right">Saved &amp; invested</th></tr></thead><tbody role="rowgroup" id="reportsBody"></tbody></table></div>
-      <div id="reportsEmpty" class="empty-state" hidden><span data-icon="calendar"></span><strong>No saved months yet</strong><small>Record your income or expenses, then use Save month to keep a report in Drive.</small><button type="button" class="button light" id="reportsAdd"><span data-icon="plus"></span> Add transaction</button></div>
+      <div id="reportsEmpty" class="empty-state" hidden><span data-icon="calendar"></span><strong>No saved months yet</strong><small>Record your income or expenses to create a monthly report in Drive.</small><button type="button" class="button light" id="reportsAdd"><span data-icon="plus"></span> Add transaction</button></div>
     </section>
 
     <section class="panel bills-panel" id="billsView" aria-labelledby="billsHeading" hidden>
@@ -134,21 +147,39 @@
         <button class="button light" id="refreshBalances" type="button" hidden>Refresh from Drive</button>
       </div>
       <p id="balancesNotice" class="history-notice" role="status" hidden></p>
-      <div id="balanceMetrics" class="balance-metrics" aria-label="Balance totals">
-        <article class="panel balance-metric"><h2>Outstanding debt</h2><ul id="debtBalanceTotal" class="balance-amounts"></ul></article>
-        <article class="panel balance-metric"><h2>Monthly installments</h2><ul id="installmentTotal" class="balance-amounts"></ul></article>
-        <article class="panel balance-metric balance-metric-savings"><h2>Total savings</h2><ul id="savingsBalanceTotal" class="balance-amounts"></ul></article>
+      <div id="balanceMetrics" aria-label="Balance totals" class="balance-metrics">
+        <article class="panel balance-metric"><h2>Outstanding debt</h2><ul data-balance-metric="debt" class="balance-amounts"></ul></article>
+        <article class="panel balance-metric"><h2>Outstanding dues</h2><ul data-balance-metric="dues" class="balance-amounts"></ul></article>
+        <article class="panel balance-metric"><h2>Loans &amp; EMI balances</h2><ul data-balance-metric="loans" class="balance-amounts"></ul></article>
+        <article class="panel balance-metric"><h2>Monthly installments</h2><ul data-balance-metric="installments" class="balance-amounts"></ul></article>
+        <article class="panel balance-metric balance-metric-savings"><h2>Total savings</h2><ul data-balance-metric="savings" class="balance-amounts"></ul></article>
+        <article class="panel balance-metric"><h2>Prize bonds</h2><ul data-balance-metric="bonds" class="balance-amounts"></ul></article>
       </div>
-      <div class="balance-tabs" role="tablist" aria-label="Debt and savings lists">
-        <button id="balancesDebtTab" class="balance-tab" type="button" role="tab" aria-selected="true" aria-controls="balancesDebtPanel" data-balance-tab="debt">Debts</button>
+      <div class="balance-tabs" role="tablist" aria-label="Balance lists">
+        <button id="balancesDebtTab" class="balance-tab" type="button" role="tab" aria-selected="true" aria-controls="balancesDebtPanel" data-balance-tab="debt">Debts, dues &amp; loans</button>
         <button id="balancesSavingsTab" class="balance-tab" type="button" role="tab" tabindex="-1" aria-selected="false" aria-controls="balancesSavingsPanel" data-balance-tab="savings">Savings</button>
-        <button id="balancesBondsTab" class="balance-tab" type="button" role="tab" tabindex="-1" aria-selected="false" aria-controls="balancesBondsPanel" data-balance-tab="bonds">৳100 Prize Bonds</button>
+        <button id="balancesBondsTab" class="balance-tab" type="button" role="tab" tabindex="-1" aria-selected="false" aria-controls="balancesBondsPanel" data-balance-tab="bonds">Prize bonds</button>
       </div>
       <div class="balance-lists">
         <article id="balancesDebtPanel" class="panel balance-panel" role="tabpanel" aria-labelledby="balancesDebtTab" tabindex="0">
-          <div class="panel-top"><h2 id="debtListTitle">Debts, dues &amp; loans</h2><button class="button primary" id="addDebt" type="button"><span data-icon="plus"></span> Add debt</button></div>
-          <ul class="balance-list" id="debtBalances" aria-label="Debts, dues, and loans"></ul>
-          <p id="debtBalancesEmpty" class="balance-empty" hidden>No debts, dues, or loans recorded.</p>
+          <div class="panel-top"><h2 id="debtListTitle">Debts, dues &amp; loans</h2><button class="button primary" id="addDebt" type="button"><span data-icon="plus"></span> Add balance</button></div>
+          <div class="liability-groups">
+            <section class="liability-group" aria-labelledby="debtGroupTitle">
+              <h3 id="debtGroupTitle">Debts</h3>
+              <ul class="balance-list" id="debtBalances" aria-labelledby="debtGroupTitle"></ul>
+              <p id="debtBalancesEmpty" class="field-note" hidden>No debts recorded.</p>
+            </section>
+            <section class="liability-group" aria-labelledby="duesGroupTitle">
+              <h3 id="duesGroupTitle">Dues</h3>
+              <ul class="balance-list" id="duesBalances" aria-labelledby="duesGroupTitle"></ul>
+              <p id="duesBalancesEmpty" class="field-note" hidden>No dues recorded.</p>
+            </section>
+            <section class="liability-group" aria-labelledby="loansGroupTitle">
+              <h3 id="loansGroupTitle">Loans &amp; EMI plans</h3>
+              <ul class="balance-list" id="loansBalances" aria-labelledby="loansGroupTitle"></ul>
+              <p id="loansBalancesEmpty" class="field-note" hidden>No loans or EMI plans recorded.</p>
+            </section>
+          </div>
         </article>
         <article id="balancesSavingsPanel" class="panel balance-panel" role="tabpanel" aria-labelledby="balancesSavingsTab" tabindex="0" hidden>
           <div class="panel-top"><h2 id="savingsListTitle">Savings, DPS &amp; FDR</h2><button class="button primary" id="addSavings" type="button"><span data-icon="plus"></span> Add savings</button></div>

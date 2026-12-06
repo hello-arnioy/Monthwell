@@ -5,10 +5,11 @@ import { balanceTotals, changeDpsPayment, dpsDue, loadBalances, saveBalances, va
 const entry = { id: 'test-one', kind: 'debt', type: 'loan', name: 'Training loan', currency: 'BDT', balance: 2_500_000,
   monthly: 235_000, date: '2027-01-03' };
 
-test('Totals outstanding debts and active installments separately from savings, by currency', () => {
+test('Separates debt, dues, loans, installments, and savings by currency', () => {
   const entries = [
     entry,
     { ...entry, id: 'emi', type: 'emi', balance: 950_000, monthly: 75_000 },
+    { ...entry, id: 'credit', type: 'debt', balance: 29_000, monthly: 0 },
     { ...entry, id: 'closed', type: 'debt', balance: 0, monthly: 500_000 },
     { ...entry, id: 'one-time', type: 'due', currency: 'USD', balance: 10_000, monthly: 0 },
     { ...entry, id: 'regular', kind: 'savings', type: 'savings', balance: 250_000, date: '', monthly: 0 },
@@ -17,9 +18,12 @@ test('Totals outstanding debts and active installments separately from savings, 
   ];
   assert(entries.every(validBalance));
   assert.deepEqual(balanceTotals(entries), {
-    debt: new Map([['BDT', 3_450_000], ['USD', 10_000]]),
+    debt: new Map([['BDT', 29_000]]),
+    dues: new Map([['USD', 10_000]]),
+    loans: new Map([['BDT', 3_450_000]]),
     installments: new Map([['BDT', 310_000]]),
     savings: new Map([['BDT', 450_000], ['USD', 98_745]]),
+    bonds: new Map(),
   });
 });
 

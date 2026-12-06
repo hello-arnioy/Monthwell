@@ -69,12 +69,17 @@ export function changeDpsPayment(entry, month, amount, today) {
   return updated;
 }
 
+export function liabilityGroup(type) {
+  return type === 'due' ? 'dues' : type === 'loan' || type === 'emi' ? 'loans' : 'debt';
+}
+
 export function balanceTotals(entries) {
-  const totals = { debt: new Map(), installments: new Map(), savings: new Map() };
+  const totals = { debt: new Map(), dues: new Map(), loans: new Map(), installments: new Map(), savings: new Map(), bonds: new Map() };
   const add = (map, currency, value) => map.set(currency, (map.get(currency) ?? 0) + value);
   for (const entry of entries) {
-    const { kind, currency, balance, monthly } = entry;
-    add(totals[kind], currency, balanceAmount(entry));
+    const { kind, type, currency, balance, monthly } = entry;
+    add(totals[kind === 'debt' ? liabilityGroup(type) : 'savings'], currency, balanceAmount(entry));
+    if (type === 'prizebond') add(totals.bonds, currency, balance);
     if (kind === 'debt' && balance > 0 && monthly > 0) add(totals.installments, currency, monthly);
   }
   return totals;
